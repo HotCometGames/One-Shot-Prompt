@@ -23,3 +23,6 @@ dialog{background:var(--panel);color:var(--text);border:2px solid var(--cyan);pa
 @keyframes page-flick{0%,60%,100%{transform:scaleX(1)}80%{transform:scaleX(.2)}}
 .agent-gemini .monitor-led{animation:prism 2.4s steps(4,end) infinite}
 @keyframes prism{0%,100%{background:#f4aafa}25%{background:#84ceff}50%{background:#ffe087}75%{background:#9e90ff}}
+/* Preserve full monitor frames at desktop widths without the scene clipping their footers. */
+@media(min-width:1061px){.agent-scene{height:410px;padding-top:20px;padding-bottom:24px}.scene-wiring i{width:28%}}
+@media(min-width:761px) and (max-width:1060px){.agent-scene{height:385px;padding-top:18px;padding-bottom:22px}.scene-wiring i{width:28%}}
