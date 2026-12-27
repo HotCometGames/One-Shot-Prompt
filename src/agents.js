@@ -131,9 +131,59 @@ export function drawPromptMascot(canvas){
  r(8,10,2,1,light);r(9,11,2,1,light);r(10,12,2,1,light);r(9,13,2,1,light);r(8,14,2,1,light);
  r(13,14,4,1,light);r(17,17,1,1,light);
 }
+// Hand-set bitmap lettering for the landing logo. All glyphs, highlights and
+// shadows are drawn as whole pixels: no font rasterization or blur.
+const wordmarkGlyphs={
+ O:['01110','10001','10001','10001','10001','10001','10001','10001','01110'],
+ N:['10001','11001','11001','10101','10101','10011','10011','10001','10001'],
+ E:['11111','10000','10000','10000','11110','10000','10000','10000','11111'],
+ S:['01111','10000','10000','10000','01110','00001','00001','00001','11110'],
+ H:['10001','10001','10001','10001','11111','10001','10001','10001','10001'],
+ T:['11111','00100','00100','00100','00100','00100','00100','00100','00100'],
+ P:['11110','10001','10001','10001','11110','10000','10000','10000','10000'],
+ R:['11110','10001','10001','10001','11110','10100','10010','10001','10001'],
+ M:['10001','11011','11011','10101','10101','10001','10001','10001','10001']
+};
+export function drawPromptWordmark(canvas){
+ const ctx=canvas.getContext('2d');if(!ctx)return;
+ ctx.clearRect(0,0,canvas.width,canvas.height);
+ const letters=[...'ONE SHOT PROMPT'].map((char,i)=>({glyph:wordmarkGlyphs[char],x:1+i*7,color:i>=9?'#9affad':'#e9fff0'}));
+ function paint(dx,dy,override){
+   for(const {glyph,x,color} of letters){
+     if(!glyph)continue;
+     ctx.fillStyle=override||color;
+     glyph.forEach((row,y)=>[...row].forEach((bit,col)=>{if(bit==='1')ctx.fillRect(x+col+dx,y+dy,1,1)}));
+   }
+ }
+ paint(-1,0,'#207f3c'); // Solid, one-pixel green offset rather than a soft glow.
+ paint(1,1,'#020703');
+ paint(0,0);
+}
+export function fitPromptWordmark(root=document){
+ const canvas=root.querySelector('[data-prompt-wordmark]');if(!canvas)return;
+ const heading=canvas.parentElement,mascot=heading.querySelector('[data-prompt-mascot]');
+ const style=getComputedStyle(heading),dpr=window.devicePixelRatio||1;
+ // Match the old VT323 sizing while restricting scaling to whole device pixels.
+ const room=heading.closest('.agent-room'),gap=parseFloat(style.columnGap)||0;
+ const available=room.clientWidth-28-(mascot?.getBoundingClientRect().width||0)-gap;
+ const target=Math.min(parseFloat(style.fontSize)*6.2,available);
+ const scale=Math.max(1,Math.min(Math.round(target*dpr/canvas.width),Math.floor(available*dpr/canvas.width)))/dpr;
+ canvas.style.width=canvas.width*scale+'px';
+ canvas.style.height=canvas.height*scale+'px';
+ // Snap the whole centered heading to the same physical pixel grid.
+ heading.style.left='50%';
+ canvas.style.top='0px';
+ const rect=canvas.getBoundingClientRect();
+ const dx=Math.round(rect.left*dpr)/dpr-rect.left;
+ heading.style.left=`calc(50% + ${dx}px)`;
+ canvas.style.top=Math.round(rect.top*dpr)/dpr-rect.top+'px';
+}
+
 export function paintAgents(root=document) {
  root.querySelectorAll('canvas[data-agent]').forEach(c=>drawAgent(c,agents.find(a=>a.id===c.dataset.agent)));
  root.querySelectorAll('canvas[data-prompt-mascot]').forEach(drawPromptMascot);
+ root.querySelectorAll('canvas[data-prompt-wordmark]').forEach(drawPromptWordmark);
+ fitPromptWordmark(root);
 }
 export const heroScene = (started=false) => `<div class="agent-scene"><div class="scene-grid" aria-hidden="true"></div><div class="scene-wiring" aria-hidden="true"><i></i><i></i><i></i><i></i></div><div class="token-stream" aria-hidden="true"><span>0110 1011</span><span>0x A7</span><span>0101 0010</span><span>CTX_01</span></div><div class="monitor-bank left-bank">${agents.slice(0,3).map(agentScreen).join('')}</div><div class="hero-center"><div class="system-label"><span class="status-dot"></span> DAILY PROMPT TERMINAL</div><div class="hero-logo" aria-label="One Shot Prompt"><span data-text="ONE SHOT">ONE SHOT</span><span data-text="PROMPT">PROMPT</span></div><p>One prompt. One shot. Infinite creativity.</p>${started?'':'<button class="button primary hero-cta" data-start aria-expanded="false">START PROMPT <span aria-hidden="true">▸▸</span></button>'}<div class="hero-hint">NEW CHALLENGE EVERY DAY <span class="blink">_</span></div></div><div class="monitor-bank right-bank">${agents.slice(3).map(agentScreen).join('')}</div><div class="scene-floor" aria-hidden="true"></div></div>`;
 

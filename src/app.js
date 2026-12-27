@@ -1,5 +1,5 @@
 import { api, rank, tagsFrom } from './services.js';
-import { agents, agentScreen, agentRoom, animateRoom, paintAgents } from './agents.js?v=readable-lab-1';
+import { agents, agentScreen, agentRoom, animateRoom, paintAgents, fitPromptWordmark } from './agents.js?v=pixel-logo-1';
 const app=document.querySelector('#app'), dialog=document.querySelector('#dialog'), dc=document.querySelector('#dialog-content'), accountButton=document.querySelector('#account-button');
 const esc = v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const icons={heart:'♡',play:'▶',share:'↗',refresh:'↻',expand:'⛶',clock:'◷'};
@@ -43,7 +43,7 @@ function table(list, expanded, type){return `<div class="leaderboard"><div class
 function shell(title, body, extra=''){return `<div class="page"><div class="page-heading"><div><h1>${title}</h1>${extra}</div></div>${body}</div>`}
 function today(){
   const c=state.challenge,a=state.attempt;
-  if(!state.started) return `<div class="today-page is-idle">${agentRoom('idle', '<h1 class="landing-wordmark"><span>ONE SHOT <span class="landing-wordmark-accent">PROMPT</span></span><canvas width="24" height="24" data-prompt-mascot aria-hidden="true"></canvas></h1><button class="button primary room-start" data-start>START PROMPT <span aria-hidden="true">▸▸</span></button>')}</div>`;
+  if(!state.started) return `<div class="today-page is-idle">${agentRoom('idle', '<h1 class="landing-wordmark"><span class="sr-only">ONE SHOT PROMPT</span><canvas class="pixel-wordmark" width="106" height="10" data-prompt-wordmark aria-hidden="true"></canvas><canvas width="24" height="24" data-prompt-mascot aria-hidden="true"></canvas></h1><button class="button primary room-start" data-start>START PROMPT <span aria-hidden="true">▸▸</span></button>')}</div>`;
   const challenge=`<section id="daily-prompt" class="challenge"><div class="challenge-meta"><span class="eyebrow"><span class="status-dot"></span> DAILY PROMPT #${String(c.number).padStart(3,'0')}</span><span class="countdown">RESET IN <span data-countdown>${clockText()}</span></span></div><h1>${esc(c.title)}</h1><p>${esc(c.description)}</p></section>`;
   const mode=state.loading||a?.status==='loading'?'loading':a?.status==='complete'?'complete':'compose';
   if(mode==='compose'||mode==='loading'){
@@ -126,6 +126,7 @@ document.addEventListener('click',async e=>{
   else if(b.hasAttribute('data-restart')){const frame=app.querySelector('iframe');frame.srcdoc=frame.srcdoc;}
   else if(b.hasAttribute('data-fullscreen')){const f=app.querySelector('iframe');if(f.requestFullscreen)await f.requestFullscreen();else toast('Fullscreen is unavailable on this device.')}
 }catch(err){toast(err.message||'Something went wrong.')}});
+window.addEventListener('resize',()=>fitPromptWordmark(app));
 window.addEventListener('hashchange',()=>{closeModal();render().then(()=>{window.scrollTo(0,0);app.focus({preventScroll:true})})});
 state.challenge=await api.getChallenge();
 await api.recoverAttempt(state.challenge.id);
