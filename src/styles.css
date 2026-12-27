@@ -44,3 +44,68 @@ body{background-color:#030905;background-image:repeating-linear-gradient(0deg,tr
 .is-active #prompt{min-height:150px;max-height:38vh;box-sizing:border-box}
 @media(max-width:760px){.today-page.is-active{padding:18px 12px 24px}.is-active #prompt{min-height:114px;max-height:32vh;height:136px}.is-active .challenge{scroll-margin-top:0}.is-active .workbench{margin-top:12px}.is-active .below-today{padding:14px 0}}
 @media(max-width:470px){.today-page.is-active{padding:12px 10px 18px}.is-active .challenge{padding:12px}.is-active .challenge h1{font-size:34px}.is-active .challenge p{font-size:18px}.is-active .workbench{padding:12px}.is-active #prompt{height:116px;min-height:100px}.is-active .demo-note{margin-top:9px;font-size:15px}.is-active .below-today{font-size:17px}}
+
+/* Full-viewport living agent laboratory. The interface floats above the art. */
+.room-page{min-height:100svh}
+.room-page .site-header{position:relative;border:0;background:#050e08}
+.room-page .header-inner{min-height:60px;max-width:none;padding:8px 20px;gap:10px}
+.room-page .site-header nav{border:1px solid #245b34;gap:0;padding:3px;background:#08170d}
+.room-page .site-header nav a{font-size:19px;padding:5px 17px}
+.room-page .site-header nav a.active{border-color:#47cf69;box-shadow:none}
+.room-page .wordmark{font-size:20px;color:#a2c5a8}
+.room-page .logo-mark{height:22px;width:22px;font-size:18px}
+.room-page .header-tools .icon-button,.room-page .header-left .icon-button{background:transparent;border-color:#23462d;color:#6eaf7b}
+.room-page .site-footer{display:none}
+.room-page .today-page{padding:0;margin:0}
+.agent-room{position:relative;isolation:isolate;display:grid;place-items:center;width:100%;min-height:calc(100svh - 60px);overflow:hidden;background:#050e08}
+.room-canvas{position:absolute;inset:0;width:100%;height:100%;image-rendering:pixelated;z-index:-3;pointer-events:none}
+.room-vignette{position:absolute;inset:0;z-index:-2;pointer-events:none;box-shadow:inset 0 0 48px 12px #020803a6;background:repeating-linear-gradient(0deg,transparent 0 3px,#020b0526 3px 4px)}
+.room-content{position:relative;width:100%;display:grid;place-items:center;padding:24px 0;z-index:1}
+.room-start.button{font-size:32px;min-height:66px;padding:14px 32px;background:#07160b;box-shadow:5px 5px 0 #1a6f31,0 0 30px #39ff6826}
+.room-status{position:absolute;bottom:12px;left:50%;transform:translateX(-50%);font-size:15px;letter-spacing:2px;color:#6caa78;white-space:nowrap;display:flex;align-items:center;gap:8px}
+.room-status i{width:5px;height:5px;background:#39ff68;animation:blink 2s steps(2,end) infinite}
+.agent-room .active-zone{max-width:500px;width:calc(100% - 32px);margin:0;background:#07110a;border:1px solid #60de7a;box-shadow:5px 5px 0 #153e22,0 0 28px #021006;padding:0}
+.agent-room .challenge{border:0;box-shadow:none;background:transparent;padding:14px 18px 10px}
+.agent-room .challenge-meta{gap:8px}
+.agent-room .eyebrow,.agent-room .countdown{font-size:16px}
+.agent-room .challenge h1{font-size:36px;margin:8px 0 5px}
+.agent-room .challenge p{font-size:19px}
+.agent-room .workbench{border:0;border-top:1px solid #285c35;box-shadow:none;margin:0;padding:12px 18px 14px;background:transparent}
+.agent-room .workbench-heading{margin-bottom:8px}
+.agent-room .workbench h2{font-size:23px}
+.agent-room .shot-indicator{font-size:15px;padding:3px 5px}
+.agent-room #prompt{height:104px;min-height:80px;max-height:25vh;font-size:20px;resize:vertical}
+.agent-room .prompt-footer{margin-top:8px}
+.agent-room .prompt-footer .button{font-size:20px;min-height:40px;padding:7px 12px}
+.agent-room .demo-note{font-size:14px;margin-top:7px;color:#71967b}
+.agent-room .loading-agent{display:none}
+.agent-room .loading-panel{min-height:120px}
+.agent-room .loading-content h2{font-size:29px}
+.has-result .agent-room{min-height:calc(100svh - 60px)}
+.has-result .room-content{padding:38px 0}
+.has-result .active-zone{max-width:780px}
+.has-result .room-canvas,.has-result .room-vignette{position:fixed;height:100svh;inset:0}
+.has-result .preview{height:380px}
+@media(min-width:980px) and (max-width:1100px){.agent-room .active-zone{max-width:400px}}
+@media(max-width:979px){
+ .room-page .header-inner{min-height:50px;display:flex;justify-content:center;padding:5px 8px}
+ .room-page .header-left{position:absolute;left:8px}
+ .room-page .header-left .wordmark,.room-page .header-tools{display:none}
+ .room-page .site-header nav{padding:2px;gap:0}
+ .room-page .site-header nav a{flex:none;font-size:18px;padding:5px 12px}
+ .agent-room{min-height:calc(100svh - 50px)}
+ .room-content{padding:112px 0 122px}
+ .room-start.button{font-size:28px;min-height:55px;padding:12px 26px}
+ .agent-room .active-zone{max-width:390px;width:calc(100% - 26px)}
+ .agent-room .challenge{padding:10px 13px 8px}
+ .agent-room .challenge h1{font-size:31px}
+ .agent-room .challenge p{font-size:17px;line-height:1.15}
+ .agent-room .workbench{padding:9px 13px 11px}
+ .agent-room .workbench h2{font-size:21px}
+ .agent-room #prompt{height:82px;min-height:70px;font-size:16px}
+ .agent-room .eyebrow,.agent-room .countdown{font-size:14px}
+ .agent-room .prompt-footer .button{font-size:17px;padding:5px 8px}
+ .agent-room .room-status{bottom:7px;font-size:12px}
+ .has-result .room-content{padding:24px 0 34px}
+ .has-result .preview{height:310px}
+}
