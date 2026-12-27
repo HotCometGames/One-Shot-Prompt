@@ -119,10 +119,10 @@ The Space should not ship with an unrestricted public generation endpoint that b
 
 ### Visual direction — original pixel-terminal world
 
-- VT323 from Google Fonts for all app interface text; exclusively dark mode, near-black #050A14 and #0A0F1A, electric cyan #00E5FF, off-white and gray-blue #A0B0C0. Magenta marks likes and glitch accents; soft yellow marks important statuses and top ranks.
-- Pixel-snapped, sharp-edged panels, thin cyan borders, chromatic-offset original One Shot Prompt logo, large bordered START PROMPT action. Use a compact header and clear hierarchy across the daily challenge, Explore and Profile.
+- VT323 from Google Fonts for all app interface text; exclusively dark mode, near-black #030905 and #08110B, terminal green #39FF68, off-white and muted sage. Magenta marks likes and glitch accents; soft yellow marks important statuses and top ranks.
+- Pixel-snapped, sharp-edged panels, thin green borders, chromatic-offset original One Shot Prompt logo, large bordered START PROMPT action. Use a compact header and clear hierarchy across the daily challenge, Explore and Profile.
 - An original digital monitor scene with six small canvas-drawn pixel mascots themed around Claude, ChatGPT, DeepSeek, Qwen, Gemini and Grok; fictional character interpretations, not official model logos or proof these models are running. No ocean imagery or copied Krillion assets/layout.
-- The home hero flows directly into the day's challenge, single prompt input and context meter, then rules and community discovery. The generation state shows an active agent screen, animated cyan segmented progress, blinking cursor and explicit demo-run labeling. Ranking feedback uses actual local demo likes/ranks, not invented rarity scores.
+- The home hero flows directly into the day's challenge, single prompt input and context meter, revealed only after the player presses Start Prompt; rules and community discovery remain accessible from the landing screen. The generation state shows an active agent screen, animated green segmented progress, blinking cursor and explicit demo-run labeling. Ranking feedback uses actual local demo likes/ranks, not invented rarity scores.
 - Mobile rearranges the monitors into two rows, keeps the prompt and tabs visible, and preserves the same palette. Optional local sound effects, animation setting, and system reduced-motion support. All AI, sign-in and backend services remain mocked until implementation.
 
 ### Exactly three primary tabs
@@ -431,9 +431,9 @@ Pilot sponsor packages, evaluate supporter cosmetics and contracted capacity. Ad
 
 ## 12. Decisions and open questions
 
-**Decided for now:** daily one-shot format; Hugging Face ZeroGPU trial; tiny coding model; self-contained HTML; browser execution; free core challenge; direct sharing; exactly three primary tabs (Today, Explore, Profile); voting, daily and all-time project leaderboards in Explore; title, description and tags on generated results; guest-first generation with Google account creation offered only after the completed project and its metadata, automatic app login and one-time result claiming, plus an always-available sign-in action; past project likes and both ranks on Profile; original dark pixel-terminal identity, VT323, cyan panels and model-themed pixel mascots.
+**Decided for now:** daily one-shot format; Hugging Face ZeroGPU trial; tiny coding model; self-contained HTML; browser execution; free core challenge; direct sharing; exactly three primary tabs (Today, Explore, Profile); voting, daily and all-time project leaderboards in Explore; title, description and tags on generated results; guest-first generation with Google account creation offered only after the completed project and its metadata, automatic app login and one-time result claiming, plus an always-available sign-in action; past project likes and both ranks on Profile; original dark pixel-terminal identity, VT323, green panels and model-themed pixel mascots.
 
-**Recommended decisions in this document:** One Shot Prompt as working name; 32 KiB/4,000-token/100-second target; UTC reset; free One Shot Prompt account for voting and ranked publication; likes as official competition score; one extra day of daily voting followed by continuing lifetime likes; dark navy/cyan pixel-terminal palette; private object storage + SQL metadata; sponsor-first monetization.
+**Recommended decisions in this document:** One Shot Prompt as working name; 32 KiB/4,000-token/100-second target; UTC reset; free One Shot Prompt account for voting and ranked publication; likes as official competition score; one extra day of daily voting followed by continuing lifetime likes; green-on-black pixel-terminal palette; private object storage + SQL metadata; sponsor-first monetization.
 
 **Still needs validation:** model quality and actual generation speed; availability and suitability of anonymous ZeroGPU at production traffic; eligible hosting/storage/account providers; moderation workload; rate limits and operating budget; sponsor interest; branding and final name. The product has not been deployed and no commercial arrangements have been secured.
 

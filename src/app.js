@@ -1,9 +1,9 @@
 import { api, rank, tagsFrom } from './services.js';
-import { agents, agentScreen, heroScene, paintAgents } from './agents.js';
+import { agents, agentScreen, heroScene, paintAgents } from './agents.js?v=green-terminal-1';
 const app=document.querySelector('#app'), dialog=document.querySelector('#dialog'), dc=document.querySelector('#dialog-content'), accountButton=document.querySelector('#account-button');
 const esc = v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const icons={heart:'♡',play:'▶',share:'↗',refresh:'↻',expand:'⛶',clock:'◷'};
-const state={challenge:null,session:null,attempt:null,projects:[],sort:'trending',tag:'all',showDaily:false,showAll:false,prompt:'',loading:false,authReason:'',renderId:0};
+const state={challenge:null,session:null,attempt:null,projects:[],sort:'trending',tag:'all',showDaily:false,showAll:false,prompt:'',started:false,loading:false,authReason:'',renderId:0};
 let toastTimer;
 const settingsKey='one-shot-prompt:settings';
 let preferences={sound:false,motion:true};
@@ -43,7 +43,8 @@ function table(list, expanded, type){return `<div class="leaderboard"><div class
 function shell(title, body, extra=''){return `<div class="page"><div class="page-heading"><div><h1>${title}</h1>${extra}</div></div>${body}</div>`}
 function today(){
   const c=state.challenge,a=state.attempt;
-  const hero=heroScene();
+  const hero=heroScene(state.started, !!a?.status);
+  if(!state.started) return `<div class="today-page is-idle">${hero}<div class="terminal-zone landing-zone">${rulesPanel()}<div class="below-today"><span>See what the community made.</span><a href="#explore">EXPLORE PROJECTS ▸▸</a></div></div></div>`;
   const challenge=`<section id="daily-prompt" class="challenge"><div class="challenge-meta"><span class="eyebrow"><span class="status-dot"></span> DAILY PROMPT #${String(c.number).padStart(3,'0')}</span><span class="countdown">RESET IN <span data-countdown>${clockText()}</span></span></div><h1>${esc(c.title)}</h1><p>${esc(c.description)}</p></section>`;
   let body;
   if(state.loading||a?.status==='loading')body=`<section class="workbench loading-panel"><div class="loading-agent">${agentScreen(agents[3])}</div><div class="loading-content"><span class="eyebrow"><span class="status-dot"></span> AGENT RUN / DEMO</span><h2>PROCESSING PROMPT<span class="blink">_</span></h2><div class="progress-track" role="progressbar" aria-label="Generating demo project"><div class="progress-fill"></div></div><div class="loading-metrics"><span>CONTEXT: LOADING</span><span>INFERENCE ▰▰▱▱</span></div><p>Simulated generation. Your one shot is locked in.</p></div></section>`;
@@ -64,7 +65,7 @@ async function profile(){
 }
 async function detail(id){const p=await api.getProject(id);if(!p)return shell('Project not found', '<p>This local project may not exist on this device.</p><a href="#explore">Back to Explore</a>');return `<div class="page detail-page"><a class="back-link" href="#explore">← Back to Explore</a><div class="detail-heading"><div><h1>${esc(p.title)}</h1><div class="byline">${avatar(p.author)} @${esc(p.author.handle)} · ${fmtDate(p.challengeId)}</div></div>${likeButton(p)}</div><p>${esc(p.description)}</p><div class="tags">${tagList(p.tags)}</div><div class="detail-preview"><iframe class="preview" title="Play ${esc(p.title)}" sandbox="allow-scripts" allowfullscreen></iframe><div class="detail-actions"><span class="muted">${p.plays} plays · Demo project</span><button class="button outline small" data-restart>↻ Restart</button><button class="button outline small" data-fullscreen>⛶ Fullscreen</button><button class="button primary small" data-share="${esc(id)}">Share ↗</button></div></div><div class="below-today"><span>Think you can do better?</span><a href="#today">Try today's challenge ↗</a></div></div>`}
 async function mountPreview(kind){const iframe=app.querySelector('iframe');if(iframe){iframe.srcdoc=await api.getHtml(kind);}}
-async function render(){const myId=++state.renderId;const r=route();state.session=await api.getSession();state.projects=await api.listProjects();state.attempt=await api.getAttempt(state.challenge.id);let html=r.id?await detail(r.id):r.tab==='explore'?explore():r.tab==='profile'?await profile():today();if(myId!==state.renderId)return;app.innerHTML=html;paintAgents(app);document.querySelectorAll('[data-nav]').forEach(a=>{const active=a.dataset.nav===r.tab;a.classList.toggle('active',active);active?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current')});accountButton.textContent=state.session?'@'+state.session.handle:'Sign in';if(r.id){const p=state.projects.find(p=>p.id===r.id);if(p)await mountPreview(p.kind)}else if(r.tab==='today'&&state.attempt?.status==='complete'&&!state.loading)await mountPreview(state.attempt.kind)}
+async function render(){const myId=++state.renderId;const r=route();state.session=await api.getSession();state.projects=await api.listProjects();state.attempt=await api.getAttempt(state.challenge.id);let html=r.id?await detail(r.id):r.tab==='explore'?explore():r.tab==='profile'?await profile():today();if(myId!==state.renderId)return;app.innerHTML=html;paintAgents(app);document.querySelectorAll('[data-nav]').forEach(a=>{const active=a.dataset.nav===r.tab;a.classList.toggle('active',active);active?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current')});accountButton.textContent=state.session?'@'+state.session.handle:'Sign in';if(r.id){const p=state.projects.find(p=>p.id===r.id);if(p)await mountPreview(p.kind)}else if(r.tab==='today'&&state.started&&state.attempt?.status==='complete'&&!state.loading)await mountPreview(state.attempt.kind)}
 function openModal(content){dc.innerHTML=content;dialog.showModal()}
 function closeModal(){if(dialog.open)dialog.close()}
 function signIn(reason='header'){state.authReason=reason;openModal(`<button class="close" data-close aria-label="Close">×</button><div class="modal-symbol">↗</div><h2>${reason==='claim'?'Save your creation':'Sign in to One Shot Prompt'}</h2><p>Google authentication is not connected yet. Use a local demo profile to preview how saved creations and rankings work.</p><button class="button primary wide" data-confirm-demo>Continue with demo account</button><button class="text-button wide" data-close>Not now</button>`)}
@@ -77,7 +78,7 @@ document.addEventListener('click',async e=>{
  if(e.target.closest('[data-menu-nav]'))closeModal();
  const b=e.target.closest('button');if(!b)return;try{
   beep();
-  if(b.hasAttribute('data-start')){document.getElementById('daily-prompt')?.scrollIntoView({behavior:preferences.motion&&!matchMedia('(prefers-reduced-motion: reduce)').matches?'smooth':'auto',block:'start'});document.querySelector('#prompt')?.focus({preventScroll:true});return}
+  if(b.hasAttribute('data-start')){if(!state.started){state.started=true;await render()}document.getElementById('daily-prompt')?.scrollIntoView({behavior:preferences.motion&&!matchMedia('(prefers-reduced-motion: reduce)').matches?'smooth':'auto',block:'start'});document.querySelector('#prompt')?.focus({preventScroll:true});return}
   if(b.hasAttribute('data-menu')){openMenu();return}
   if(b.hasAttribute('data-settings')){openSettings();return}
   if(b.hasAttribute('data-sound')||b.hasAttribute('data-setting-sound')){preferences.sound=!preferences.sound;savePreferences();if(preferences.sound)beep(620);if(b.hasAttribute('data-setting-sound')){b.textContent=preferences.sound?'ON':'OFF';b.setAttribute('aria-pressed',String(preferences.sound))}return}
