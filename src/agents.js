@@ -115,7 +115,26 @@ export function drawAgent(canvas,agent,pose=0){
    px(15,21,3,1,'#83898e');px(7,11,2,2,'#fff');
  }
 }
-export function paintAgents(root=document) { root.querySelectorAll('canvas[data-agent]').forEach(c=>drawAgent(c,agents.find(a=>a.id===c.dataset.agent))); }
+// Original One Shot Prompt mascot: a walking terminal with a >_ face.
+export function drawPromptMascot(canvas){
+ const ctx=canvas.getContext('2d');if(!ctx)return;
+ const r=(x,y,w,h,color)=>{ctx.fillStyle=color;ctx.fillRect(x,y,w,h)};
+ ctx.clearRect(0,0,24,24);
+ const outline='#082b15',rim='#4ee977',light='#c7ffcb',dark='#174e2b',screen='#06160e';
+ // Feet, hands and a little monitor body stepped at the corners.
+ r(5,18,5,5,outline);r(14,18,5,5,outline);r(6,19,3,3,rim);r(15,19,3,3,rim);
+ r(0,11,5,5,outline);r(19,11,5,5,outline);r(1,12,3,3,rim);r(20,12,3,3,rim);
+ r(4,3,16,17,outline);r(3,5,18,13,outline);r(5,4,14,15,rim);r(4,6,16,11,rim);
+ r(6,5,12,1,light);r(4,16,16,2,dark);r(6,18,12,1,dark);
+ r(6,7,12,9,screen);r(7,8,10,1,'#18432a');
+ // The command prompt looks like a wink and a smile from a distance.
+ r(8,10,2,1,light);r(9,11,2,1,light);r(10,12,2,1,light);r(9,13,2,1,light);r(8,14,2,1,light);
+ r(13,14,4,1,light);r(17,17,1,1,light);
+}
+export function paintAgents(root=document) {
+ root.querySelectorAll('canvas[data-agent]').forEach(c=>drawAgent(c,agents.find(a=>a.id===c.dataset.agent)));
+ root.querySelectorAll('canvas[data-prompt-mascot]').forEach(drawPromptMascot);
+}
 export const heroScene = (started=false) => `<div class="agent-scene"><div class="scene-grid" aria-hidden="true"></div><div class="scene-wiring" aria-hidden="true"><i></i><i></i><i></i><i></i></div><div class="token-stream" aria-hidden="true"><span>0110 1011</span><span>0x A7</span><span>0101 0010</span><span>CTX_01</span></div><div class="monitor-bank left-bank">${agents.slice(0,3).map(agentScreen).join('')}</div><div class="hero-center"><div class="system-label"><span class="status-dot"></span> DAILY PROMPT TERMINAL</div><div class="hero-logo" aria-label="One Shot Prompt"><span data-text="ONE SHOT">ONE SHOT</span><span data-text="PROMPT">PROMPT</span></div><p>One prompt. One shot. Infinite creativity.</p>${started?'':'<button class="button primary hero-cta" data-start aria-expanded="false">START PROMPT <span aria-hidden="true">▸▸</span></button>'}<div class="hero-hint">NEW CHALLENGE EVERY DAY <span class="blink">_</span></div></div><div class="monitor-bank right-bank">${agents.slice(3).map(agentScreen).join('')}</div><div class="scene-floor" aria-hidden="true"></div></div>`;
 
 // A little team in one shared pixel-art lab. The entire scene is drawn locally.
@@ -125,7 +144,8 @@ export function animateRoom(root=document){
  stopRoom();
  const canvas=root.querySelector('[data-room-canvas]');if(!canvas)return;
  const ctx=canvas.getContext('2d');if(!ctx)return;
- const mode=canvas.parentElement.dataset.roomMode,busy=mode==='compose'||mode==='loading';
+ const mode=canvas.parentElement.dataset.roomMode,loading=mode==='loading',busy=mode==='compose'||loading;
+ const pace=loading ? 1 : busy ? 0.6 : 0;
  const motion=matchMedia('(prefers-reduced-motion: reduce)');
  const sprites=agents.map(a=>[0,1,2].map(pose=>{const c=document.createElement('canvas');c.width=c.height=32;drawAgent(c,a,pose);return c}));
  let frame=0,last=-1,stopped=false;
@@ -139,11 +159,11 @@ export function animateRoom(root=document){
  }
  function rack(x,y,w,h,t){
    px(x+2,y+3,w,h,'#030a07');px(x,y,w,h,'#213c32');px(x+2,y+2,w-4,h-4,'#071711');
-   for(let j=5;j<h-6;j+=7){px(x+4,y+j,w-8,5,'#183a2a');px(x+6,y+j+1,w-14,1,'#294c39');px(x+w-7,y+j+1,2,2,Math.floor(t*(busy?5:1)+j+x)%5===0?'#8bffb1':'#3e8654')}
+   for(let j=5;j<h-6;j+=7){px(x+4,y+j,w-8,5,'#183a2a');px(x+6,y+j+1,w-14,1,'#294c39');px(x+w-7,y+j+1,2,2,Math.floor(t*(1+pace*2)+j+x)%5===0?'#8bffb1':'#3e8654')}
    px(x+2,y+h-2,w-4,2,'#355d46');
  }
  function taskScreen(i,x,y,w,h,t){
-   const a=agents[i],col=a.color,b=Math.floor(t*(busy?11:3)+i*2),phase=b%6;
+   const a=agents[i],col=a.color,b=Math.floor(t*(3+pace*4)+i*2),phase=b%6;
    px(x-2,y-2,w+4,h+4,'#172d26');px(x-1,y-1,w+2,h+2,'#416751');
    px(x,y,w,h,'#06130e');px(x+1,y+1,w-2,1,col);px(x+w-4,y+h-3,2,2,col);
    if(i===0){ // Claude: orange coding terminal.
@@ -173,7 +193,7 @@ export function animateRoom(root=document){
    }
  }
  function desk(s,t){
-   const {i,x,y,w,h}=s,a=agents[i],b=Math.floor(t*(busy?9:2)+i);
+   const {i,x,y,w,h}=s,a=agents[i],b=Math.floor(t*(2+pace*4)+i);
    // Each station is furniture on the same tiled floor, rather than a floating monitor.
    px(x+2,y+8,w,h-1,'#071610');
    px(x+4,y+19,4,h-17,'#1c3c2b');px(x+w-8,y+19,4,h-17,'#182e22');
@@ -194,36 +214,39 @@ export function animateRoom(root=document){
  }
  function character(s,t,small,reduced){
    const {i,x,y,w,h,dir}=s,a=agents[i];
-   const cycle=(t*(busy?1.3:.23)+i*.91)%6;
-   const running=!reduced&&cycle<(busy?2.6:.65);
-   const travel=running?Math.sin(Math.PI*cycle/(busy?2.6:.65)):0;
-   const runBeat=Math.floor(t*(busy?18:5)+i),stride=runBeat%2;
-   const shake=busy&&!reduced&&!running?(runBeat%3)-1:0;
+   const cycle=(t*(.23+pace*.52)+i*.91)%6;
+   const walkWindow=.65+pace*1.35;
+   const running=!reduced&&cycle<walkWindow;
+   const travel=running?Math.sin(Math.PI*cycle/walkWindow):0;
+   const runBeat=Math.floor(t*(4+pace*5)+i),stride=runBeat%2;
    const size=small?32:40,baseX=x+4,baseY=y+4;
-   const sx=Math.round(baseX+dir*travel*(busy?(small?26:57):15)+shake);
-   const sy=Math.round(baseY+travel*(busy?15:7)-(running?stride*3:busy?runBeat%2:0));
+   // No random horizontal shake or rapid body jitter. Smooth short errands and a
+   // one-pixel footstep bob keep the agents active without looking broken.
+   const distance=small?12+pace*10:15+pace*23;
+   const sx=Math.round(baseX+dir*travel*distance);
+   const sy=Math.round(baseY+travel*(7+pace*4)-(running?stride:0));
    // A shadow follows the agent across the floor.
    px(sx+size*.22,sy+size-2,size*.58,3,'#0a1710');
    ctx.drawImage(sprites[i][running?stride+1:0],sx,sy,size,size);
    if(running){
-     for(let j=0;j<3;j++)px(sx+(dir>0?-5:size+2)-dir*j*3,sy+size-10+j*3,3,1,j===0?a.color:'#4e755d');
+     if(loading)for(let j=0;j<2;j++)px(sx+(dir>0?-5:size+2)-dir*j*3,sy+size-10+j*3,2,1,'#4e755d');
    }else if(i===4){
-     const flip=(Math.floor(t*(busy?12:2))%5===1);
+     const flip=(Math.floor(t*(2+pace*3))%5===1);
      px(sx+size/2-9,sy+size-9,18,6,'#7f7354');px(sx+size/2-8,sy+size-9,7,5,'#e8d9a7');px(sx+size/2+1,sy+size-9,7,5,'#f4e8c3');
      if(flip)px(sx+size/2,sy+size-14,6,5,'#fff2ca');
    }else{
      if(i===1) {px(sx+size-3,sy+size-15,5,2,'#b3e5ca');px(sx+size+2,sy+size-16,1,4,a.color)}
    }
    if(busy&&!reduced){
-     // Cartoon droplets and stress ticks are visible at every work station.
-     const d=(runBeat+i*2)%5;px(sx+size-4+d,sy+2+d*2,2,3,'#87e8ff');px(sx+size-5+d,sy+4+d*2,1,1,'#dffaff');
-     if(runBeat%4<2){px(sx-3,sy+7,2,2,'#dfe9ac');px(sx-5,sy+11,2,1,'#dfe9ac')}
+     // Occasional cartoon sweat, rather than constant flashing stress effects.
+     const sweat=(t*(loading?1.5:1)+i*.68)%5;
+     if(sweat<1.05){const d=Math.floor(sweat*4);px(sx+size-3,sy+2+d*2,2,3,'#87d5e7');px(sx+size-4,sy+4+d*2,1,1,'#c7effa')}
    }
  }
  function draw(now){
    if(stopped)return;
    const reduced=motion.matches||document.documentElement.classList.contains('reduce-motion');
-   const stamp=reduced?0:Math.floor(now/(busy?48:115));
+   const stamp=reduced?0:Math.floor(now/(loading?62:busy?80:115));
    const b=canvas.getBoundingClientRect(),small=b.width<800||b.width/b.height<1.12;
    const pixel=Math.max(1,Math.min(b.width/(small?210:480),b.height/(small?345:290)));
    const w=Math.max(1,Math.floor(b.width/pixel)),h=Math.max(1,Math.floor(b.height/pixel)),changed=canvas.width!==w||canvas.height!==h;
@@ -244,7 +267,7 @@ export function animateRoom(root=document){
    // Architectural wall consoles, a wide dark window, power conduits and status strips.
    const bw=small?65:140,bx=(w-bw)/2;
    px(bx-3,6,bw+6,wall-15,'#071611');px(bx,9,bw,Math.max(9,wall-21),'#0b1e16');
-   for(let j=0;j<6;j++){const xx=bx+5+j*(bw-10)/6;px(xx,13,1,Math.max(3,wall-28),'#254936');px(xx+2,15,2+((j+Math.floor(t*(busy?6:1)))%4),2,'#3a9c61')}
+   for(let j=0;j<6;j++){const xx=bx+5+j*(bw-10)/6;px(xx,13,1,Math.max(3,wall-28),'#254936');px(xx+2,15,2+((j+Math.floor(t*(1+pace*3)))%4),2,'#3a9c61')}
    px(bx,wall-12,bw,1,'#407d51');
    const rw=small?20:30; rack(edge+6,8,rw,Math.max(16,wall-15),t);rack(w-edge-rw-6,8,rw,Math.max(16,wall-15),t);
    if(!small){rack(edge+42,12,25,Math.max(16,wall-19),t);rack(w-edge-67,12,25,Math.max(16,wall-19),t)}
@@ -256,13 +279,13 @@ export function animateRoom(root=document){
    const first=wall+(small?26:28),lastRow=Math.min(floorEnd-sh-34,Math.round(h*(small?.70:.64)));
    const stations=agents.map((a,i)=>{const row=Math.floor(i/cols),col=i%cols;return {i,x:Math.round((col+.5)*w/cols-sw/2),y:Math.round(first+(lastRow-first)*row/(rows-1)),w:sw,h:sh,dir:col===0?1:col===cols-1?-1:i%2?1:-1}});
    // Floor cable trays connect all desks to the same machine room.
-   for(const s of stations){const cx=s.x+s.w-4;line(cx,s.y+s.h,cx,s.y+s.h+8,'#385c43');line(cx,s.y+s.h+8,w/2,s.y+s.h+8,'#385c43');const p=(Math.floor(t*(busy?32:8))+s.i*17)%Math.max(1,Math.abs(w/2-cx));px(cx+(w/2>cx?1:-1)*p,s.y+s.h+8,3,1,'#66cc83')}
+   for(const s of stations){const cx=s.x+s.w-4;line(cx,s.y+s.h,cx,s.y+s.h+8,'#385c43');line(cx,s.y+s.h+8,w/2,s.y+s.h+8,'#385c43');const p=(Math.floor(t*(8+pace*13))+s.i*17)%Math.max(1,Math.abs(w/2-cx));px(cx+(w/2>cx?1:-1)*p,s.y+s.h+8,3,1,'#66cc83')}
    // A communal supply cart and papers in the central aisle.
    if(!small){const cy=(stations[0].y+sh+stations[3].y)/2;px(w/2-20,cy-3,40,9,'#294a37');px(w/2-20,cy-4,40,2,'#6a8b70');px(w/2-14,cy+6,4,4,'#101d15');px(w/2+10,cy+6,4,4,'#101d15');for(let j=0;j<3;j++){px(w/2-15+j*11,cy-7,8,4,'#c0bba1');px(w/2-14+j*11,cy-6,5,1,'#6b8573')}}
    stations.forEach(s=>desk(s,t));
    stations.forEach(s=>character(s,t,small,reduced));
    // Extra tiny flying sheets and speed trails only when the lab springs into action.
-   if(busy&&!reduced){for(let j=0;j<5;j++){let xx=(Math.floor(t*44)+j*83)%(w-24)+12,yy=wall+Math.round((floorEnd-wall)*(.19+j*.145));px(xx,yy,5,3,'#a8b99b');px(xx+1,yy+1,3,1,'#536d59');px(xx-4,yy+1,2,1,'#60856b')}}
+   if(busy&&!reduced){for(let j=0;j<(loading?3:2);j++){let xx=(Math.floor(t*(loading?24:12))+j*83)%(w-24)+12,yy=wall+Math.round((floorEnd-wall)*(.30+j*.21));px(xx,yy,5,3,'#a8b99b');px(xx+1,yy+1,3,1,'#536d59');px(xx-4,yy+1,2,1,'#60856b')}}
    frame=requestAnimationFrame(draw);
  }
  frame=requestAnimationFrame(draw);stopRoom=()=>{stopped=true;cancelAnimationFrame(frame)};
