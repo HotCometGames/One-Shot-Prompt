@@ -109,3 +109,30 @@ body{background-color:#030905;background-image:repeating-linear-gradient(0deg,tr
  .has-result .room-content{padding:24px 0 34px}
  .has-result .preview{height:310px}
 }
+
+/* Shared laboratory: the only foreground elements are the daily challenge and composer. */
+.agent-room[data-room-mode="idle"],.agent-room[data-room-mode="compose"],.agent-room[data-room-mode="loading"]{height:calc(100svh - 60px);min-height:0;display:block}
+.agent-room:not([data-room-mode="complete"]) .room-content{position:absolute;inset:0;display:block;width:100%;height:100%;padding:0;pointer-events:none}
+.agent-room .room-vignette{box-shadow:inset 0 0 35px 10px #02080377;background:repeating-linear-gradient(0deg,transparent 0 3px,#020b0514 3px 4px)}
+.room-start.button{position:absolute;bottom:25px;left:50%;transform:translateX(-50%);pointer-events:auto;font-size:29px;min-height:58px;padding:10px 29px;box-shadow:4px 4px 0 #1a6f31,0 0 24px #39ff681c}
+.floating-challenge{position:absolute;top:15px;left:50%;transform:translateX(-50%);width:min(680px,calc(100% - 34px));text-align:center;text-shadow:2px 2px 0 #030905,0 0 8px #030905,0 0 12px #030905;pointer-events:none}
+.floating-challenge h1{font-size:clamp(30px,3.5vw,46px);color:#e9ffee;line-height:1.03}
+.floating-challenge p{font-size:clamp(17px,1.9vw,23px);color:#c0d8c3;margin:5px auto 0;max-width:620px;line-height:1.12}
+.room-composer{position:absolute;bottom:24px;left:50%;transform:translateX(-50%);width:min(670px,calc(100% - 36px));pointer-events:auto;background:#07150d;border:2px solid #51e477;box-shadow:3px 3px 0 #196b35,0 0 26px #052411b0;display:flex;align-items:stretch;padding:5px}
+.agent-room .room-composer #prompt{height:68px;min-height:0;max-height:none;border:0;box-shadow:none;resize:none;background:transparent;padding:9px 12px;color:#eaffee;font-size:22px;line-height:1.1;outline:none;flex:1;min-width:0}
+.room-composer:focus-within{border-color:#93ffa5}
+.room-send{width:49px;flex-shrink:0;align-self:stretch;font-size:30px;line-height:1;background:#17452a;color:#c8ffda;border:1px solid #4bd16c;display:grid;place-items:center}
+.room-send:disabled{opacity:.4}
+.room-send:hover:not(:disabled){background:#2f9b4e;color:#fff}
+.room-processing{position:absolute;bottom:24px;left:50%;transform:translateX(-50%);width:min(500px,calc(100% - 40px));font-size:26px;text-align:center;color:#b4fbc5;text-shadow:2px 2px #07150d}
+.room-processing .progress-track{margin-top:6px;height:12px}
+@media(max-width:979px){
+ .agent-room[data-room-mode="idle"],.agent-room[data-room-mode="compose"],.agent-room[data-room-mode="loading"]{height:calc(100svh - 50px)}
+ .room-start.button{bottom:19px;font-size:26px;min-height:51px}
+ .floating-challenge{top:12px;width:calc(100% - 26px)}
+ .floating-challenge h1{font-size:30px}.floating-challenge p{font-size:18px}
+ .room-composer{width:calc(100% - 24px);bottom:16px}
+ .agent-room .room-composer #prompt{font-size:18px;height:56px;padding:7px 9px}
+ .room-send{width:42px;font-size:25px}
+ .room-processing{bottom:16px}
+}
