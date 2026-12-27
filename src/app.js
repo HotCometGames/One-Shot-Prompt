@@ -1,5 +1,5 @@
 import { api, rank, tagsFrom } from './services.js';
-import { agents, agentScreen, heroScene, paintAgents } from './agents.js?v=green-terminal-1';
+import { agents, agentScreen, heroScene, paintAgents } from './agents.js?v=green-terminal-2';
 const app=document.querySelector('#app'), dialog=document.querySelector('#dialog'), dc=document.querySelector('#dialog-content'), accountButton=document.querySelector('#account-button');
 const esc = v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const icons={heart:'♡',play:'▶',share:'↗',refresh:'↻',expand:'⛶',clock:'◷'};
@@ -43,7 +43,7 @@ function table(list, expanded, type){return `<div class="leaderboard"><div class
 function shell(title, body, extra=''){return `<div class="page"><div class="page-heading"><div><h1>${title}</h1>${extra}</div></div>${body}</div>`}
 function today(){
   const c=state.challenge,a=state.attempt;
-  const hero=heroScene(state.started, !!a?.status);
+  const hero=heroScene(state.started);
   if(!state.started) return `<div class="today-page is-idle">${hero}<div class="terminal-zone landing-zone">${rulesPanel()}<div class="below-today"><span>See what the community made.</span><a href="#explore">EXPLORE PROJECTS ▸▸</a></div></div></div>`;
   const challenge=`<section id="daily-prompt" class="challenge"><div class="challenge-meta"><span class="eyebrow"><span class="status-dot"></span> DAILY PROMPT #${String(c.number).padStart(3,'0')}</span><span class="countdown">RESET IN <span data-countdown>${clockText()}</span></span></div><h1>${esc(c.title)}</h1><p>${esc(c.description)}</p></section>`;
   let body;
