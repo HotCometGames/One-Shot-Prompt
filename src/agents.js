@@ -131,93 +131,72 @@ export function drawPromptMascot(canvas){
  r(8,10,2,1,light);r(9,11,2,1,light);r(10,12,2,1,light);r(9,13,2,1,light);r(8,14,2,1,light);
  r(13,14,4,1,light);r(17,17,1,1,light);
 }
-// Hand-set bitmap lettering for the landing logo. All glyphs, highlights and
-// shadows are drawn as whole pixels: no font rasterization or blur.
+// Fixed 9-by-15 pixel letterforms, drawn in the proportions of the original
+// VT323 wordmark. No font sampling: repeated letters are always identical.
+// Rounded corners, straight stems and even stroke weights are intentional.
 const wordmarkGlyphs={
- O:['01110','10001','10001','10001','10001','10001','10001','10001','01110'],
- N:['10001','11001','11001','10101','10101','10011','10011','10001','10001'],
- E:['11111','10000','10000','10000','11110','10000','10000','10000','11111'],
- S:['01111','10000','10000','10000','01110','00001','00001','00001','11110'],
- H:['10001','10001','10001','10001','11111','10001','10001','10001','10001'],
- T:['11111','00100','00100','00100','00100','00100','00100','00100','00100'],
- P:['11110','10001','10001','10001','11110','10000','10000','10000','10000'],
- R:['11110','10001','10001','10001','11110','10100','10010','10001','10001'],
- M:['10001','11011','11011','10101','10101','10001','10001','10001','10001']
+ O:[
+ '001111100','011111110','110000011','110000011','110000011',
+ '110000011','110000011','110000011','110000011','110000011',
+ '110000011','110000011','110000011','011111110','001111100'],
+ N:[
+ '110000011','110000011','111100011','111100011','110110011',
+ '110110011','110011011','110011011','110001111','110001111',
+ '110000111','110000111','110000011','110000011','110000011'],
+ E:[
+ '111111111','111111111','110000000','110000000','110000000',
+ '110000000','111111100','111111100','110000000','110000000',
+ '110000000','110000000','110000000','111111111','111111111'],
+ S:[
+ '001111111','011111111','110000000','110000000','110000000',
+ '110000000','011111100','001111110','000000011','000000011',
+ '000000011','000000011','000000011','111111110','111111100'],
+ H:[
+ '110000011','110000011','110000011','110000011','110000011',
+ '110000011','111111111','111111111','110000011','110000011',
+ '110000011','110000011','110000011','110000011','110000011'],
+ T:[
+ '111111111','111111111','000111000','000111000','000111000',
+ '000111000','000111000','000111000','000111000','000111000',
+ '000111000','000111000','000111000','000111000','000111000'],
+ P:[
+ '111111100','111111110','110000011','110000011','110000011',
+ '110000011','110000011','111111110','111111100','110000000',
+ '110000000','110000000','110000000','110000000','110000000'],
+ R:[
+ '111111100','111111110','110000011','110000011','110000011',
+ '110000011','110000011','111111110','111111100','110011000',
+ '110011000','110001100','110001100','110000110','110000011'],
+ M:[
+ '110000011','111000111','111000111','111101111','110111011',
+ '110111011','110010011','110010011','110000011','110000011',
+ '110000011','110000011','110000011','110000011','110000011']
 };
 export function drawPromptWordmark(canvas){
  const ctx=canvas.getContext('2d');if(!ctx)return;
+ const letters=[];let x=1;
+ for(const [i,char] of [...'ONE SHOT PROMPT'].entries()){
+   if(char===' '){x+=9;continue}
+   letters.push({glyph:wordmarkGlyphs[char],x,color:i>=9?'#9affad':'#e9fff0'});
+   x+=11;
+ }
+ canvas.width=x-1;canvas.height=16;
  ctx.clearRect(0,0,canvas.width,canvas.height);
- const letters=[...'ONE SHOT PROMPT'].map((char,i)=>({glyph:wordmarkGlyphs[char],x:1+i*7,color:i>=9?'#9affad':'#e9fff0'}));
- function paint(dx,dy,override){
+ for(const [dx,dy,override] of [[-1,0,'#207f3c'],[1,1,'#020703'],[0,0,null]]){
    for(const {glyph,x,color} of letters){
-     if(!glyph)continue;
      ctx.fillStyle=override||color;
-     glyph.forEach((row,y)=>[...row].forEach((bit,col)=>{if(bit==='1')ctx.fillRect(x+col+dx,y+dy,2,1)}));
+     glyph.forEach((row,y)=>[...row].forEach((bit,col)=>{if(bit==='1')ctx.fillRect(x+col+dx,y+dy,1,1)}));
    }
  }
- paint(-1,0,'#207f3c'); // Solid, one-pixel green offset rather than a soft glow.
- paint(1,1,'#020703');
- paint(0,0);
-}
-// Use the original VT323 letterforms as the artwork, then convert every
-// sample into a fully opaque square pixel. The fallback above is only used
-// if the Google font is unavailable.
-let wordmarkFontReady=false,wordmarkFontPromise;
-function rasterizeVT323(canvas,size){
- if(canvas.dataset.bitmapFontSize===String(size))return;
- const scratch=document.createElement('canvas'),sample=scratch.getContext('2d',{willReadFrequently:true});
- if(!sample)return;
- const font=`${size}px "VT323"`,prefix='ONE SHOT ',suffix='PROMPT';
- sample.font=font;
- const wordBreak=sample.measureText(prefix).width;
- scratch.width=Math.ceil(sample.measureText(prefix+suffix).width)+8;
- scratch.height=Math.ceil(size*1.6)+8;
- sample.font=font;sample.textBaseline='alphabetic';sample.fillStyle='#fff';
- const baseline=Math.ceil(size*1.15);
- sample.fillText(prefix,4,baseline);
- sample.fillText(suffix,4+wordBreak,baseline);
- const pixels=sample.getImageData(0,0,scratch.width,scratch.height).data,points=[];
- let left=scratch.width,right=0,top=scratch.height,bottom=0;
- for(let y=0;y<scratch.height;y++)for(let x=0;x<scratch.width;x++){
-   if(pixels[(y*scratch.width+x)*4+3]<128)continue;
-   points.push({x,y,color:x<4+wordBreak?'#e9fff0':'#9affad'});
-   left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,y);bottom=Math.max(bottom,y);
- }
- if(!points.length)return;
- canvas.width=right-left+3;canvas.height=bottom-top+2;
- const ctx=canvas.getContext('2d');
- for(const [dx,dy,override] of [[-1,0,'#207f3c'],[1,1,'#020703'],[0,0,null]]){
-   for(const p of points){ctx.fillStyle=override||p.color;ctx.fillRect(p.x-left+1+dx,p.y-top+dy,1,1)}
- }
- canvas.dataset.bitmapFontSize=String(size);
-}
-function loadWordmarkFont(root){
- const canvas=root.querySelector('[data-prompt-wordmark]');
- if(!canvas||!document.fonts?.load)return;
- wordmarkFontPromise??=document.fonts.load('24px "VT323"','ONE SHOT PROMPT').then(faces=>{wordmarkFontReady=faces.length>0;return wordmarkFontReady}).catch(()=>false);
- wordmarkFontPromise.then(ready=>{if(ready&&canvas.isConnected)fitPromptWordmark(root)});
 }
 export function fitPromptWordmark(root=document){
  const canvas=root.querySelector('[data-prompt-wordmark]');if(!canvas)return;
  const heading=canvas.parentElement,mascot=heading.querySelector('[data-prompt-mascot]');
  const style=getComputedStyle(heading),dpr=window.devicePixelRatio||1;
- // Match the old VT323 sizing while restricting scaling to whole device pixels.
  const room=heading.closest('.agent-room'),gap=parseFloat(style.columnGap)||0;
  const available=room.clientWidth-28-(mascot?.getBoundingClientRect().width||0)-gap;
- const target=Math.min(parseFloat(style.fontSize)*1.14,available/6.2);
- let scale;
- if(wordmarkFontReady){
-   // Pick an integer physical-pixel pitch near the laboratory's sprite scale.
-   scale=Math.max(1,Math.round(target*dpr/24))/dpr;
-   let nativeSize=Math.max(8,Math.round(target/scale));
-   rasterizeVT323(canvas,nativeSize);
-   if(canvas.width*scale>available){
-     nativeSize=Math.max(8,Math.floor(nativeSize*available/(canvas.width*scale)));
-     rasterizeVT323(canvas,nativeSize);
-   }
- }else{
-   scale=Math.max(1,Math.min(Math.round(target*6.2*dpr/canvas.width),Math.floor(available*dpr/canvas.width)))/dpr;
- }
+ const target=Math.min(parseFloat(style.fontSize)*1.14*6.2,available);
+ const scale=Math.max(1,Math.min(Math.round(target*dpr/canvas.width),Math.floor(available*dpr/canvas.width)))/dpr;
  canvas.style.width=canvas.width*scale+'px';
  canvas.style.height=canvas.height*scale+'px';
  // Snap the whole centered heading to the same physical pixel grid.
@@ -234,7 +213,6 @@ export function paintAgents(root=document) {
  root.querySelectorAll('canvas[data-prompt-mascot]').forEach(drawPromptMascot);
  root.querySelectorAll('canvas[data-prompt-wordmark]').forEach(drawPromptWordmark);
  fitPromptWordmark(root);
- loadWordmarkFont(root);
 }
 export const heroScene = (started=false) => `<div class="agent-scene"><div class="scene-grid" aria-hidden="true"></div><div class="scene-wiring" aria-hidden="true"><i></i><i></i><i></i><i></i></div><div class="token-stream" aria-hidden="true"><span>0110 1011</span><span>0x A7</span><span>0101 0010</span><span>CTX_01</span></div><div class="monitor-bank left-bank">${agents.slice(0,3).map(agentScreen).join('')}</div><div class="hero-center"><div class="system-label"><span class="status-dot"></span> DAILY PROMPT TERMINAL</div><div class="hero-logo" aria-label="One Shot Prompt"><span data-text="ONE SHOT">ONE SHOT</span><span data-text="PROMPT">PROMPT</span></div><p>One prompt. One shot. Infinite creativity.</p>${started?'':'<button class="button primary hero-cta" data-start aria-expanded="false">START PROMPT <span aria-hidden="true">▸▸</span></button>'}<div class="hero-hint">NEW CHALLENGE EVERY DAY <span class="blink">_</span></div></div><div class="monitor-bank right-bank">${agents.slice(3).map(agentScreen).join('')}</div><div class="scene-floor" aria-hidden="true"></div></div>`;
 

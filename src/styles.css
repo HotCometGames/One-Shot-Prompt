@@ -290,4 +290,4 @@ body{background-color:#030905;background-image:repeating-linear-gradient(0deg,tr
 
 /* The heading remains in its existing responsive position. Only its lettering
    uses the native pixel grid; the mascot and soft scene backdrop stay intact. */
-.landing-wordmark canvas.pixel-wordmark{position:relative;display:block;width:424px;height:40px;flex-shrink:0;image-rendering:pixelated;filter:none;max-width:none}
+.landing-wordmark canvas.pixel-wordmark{position:relative;display:block;width:483px;height:48px;flex-shrink:0;image-rendering:pixelated;filter:none;max-width:none}
