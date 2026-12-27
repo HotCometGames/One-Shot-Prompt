@@ -1,50 +1,118 @@
 // Original pixel-art mascots; names identify the fictional model-themed screens.
 // Pixel canvas avoids antialiasing and stays lightweight on static hosting.
 export const agents = [
- {id:'claude',name:'CLAUDE',color:'#ffac83',status:'CODING',motif:'coder',skin:'#ffcfaa',shade:'#c46c49',hair:'#753d30',dark:'#40241f'},
- {id:'chatgpt',name:'CHATGPT',color:'#46f7bc',status:'MARKETING',motif:'robot',skin:'#a0ffe2',shade:'#2caa87',hair:'#154d46',dark:'#123d35'},
- {id:'deepseek',name:'DEEPSEEK',color:'#4ec7ff',status:'RESEARCH',motif:'seeker',skin:'#b5e7ff',shade:'#397fc7',hair:'#163e81',dark:'#142a57'},
- {id:'qwen',name:'QWEN',color:'#c3a4ff',status:'PLANNING',motif:'scroll',skin:'#e8d7ff',shade:'#a477ce',hair:'#513a81',dark:'#261a45'},
- {id:'gemini',name:'GEMINI',color:'#f4aafa',status:'READING',motif:'spark',skin:'#fdf1ff',shade:'#8f96f1',hair:'#5649a9',dark:'#272354'},
- {id:'grok',name:'GROK',color:'#ffb66e',status:'ON X',motif:'visor',skin:'#f7f5ee',shade:'#777b89',hair:'#30313a',dark:'#20212a'}
+ {id:'claude',name:'CLAUDE',color:'#e28c6d',status:'CODING',motif:'coder',skin:'#d87b5c',shade:'#b45b43',hair:'#e69a79',dark:'#4b2c24'},
+ {id:'chatgpt',name:'CHATGPT',color:'#b8f2dd',status:'MARKETING',motif:'robot',skin:'#f0fff8',shade:'#8ebba9',hair:'#c6e6d9',dark:'#172d25'},
+ {id:'deepseek',name:'DEEPSEEK',color:'#7293ff',status:'RESEARCH',motif:'seeker',skin:'#536af1',shade:'#324ec7',hair:'#a9c2ff',dark:'#182b6a'},
+ {id:'qwen',name:'QWEN',color:'#a899ff',status:'PLANNING',motif:'scroll',skin:'#6754df',shade:'#4734a9',hair:'#c2baff',dark:'#261e63'},
+ {id:'gemini',name:'GEMINI',color:'#91bcff',status:'READING',motif:'spark',skin:'#89bcff',shade:'#4285e2',hair:'#c9e6ff',dark:'#263a65'},
+ {id:'grok',name:'GROK',color:'#ececea',status:'ON X',motif:'visor',skin:'#f1f2f1',shade:'#9da3a7',hair:'#d0d2d4',dark:'#22252a'}
 ];
 export const agentScreen = a => `<div class="agent-monitor agent-${a.id}" style="--agent:${a.color}"><div class="monitor-head"><span>${a.name}</span><span class="monitor-led"></span></div><div class="monitor-display"><canvas width="32" height="32" data-agent="${a.id}" aria-hidden="true"></canvas><div class="monitor-data" aria-hidden="true"><i></i><i></i><i></i><i></i></div></div><div class="monitor-foot"><span>${a.status}</span><span>▰▰▰</span></div></div>`;
-export function drawAgent(canvas, agent) {
- const a=agent||agents[0],ctx=canvas.getContext('2d'); if(!ctx)return;
- const px=(x,y,w,h,color)=>{ctx.fillStyle=color;ctx.fillRect(x,y,w,h)};
+// Pixel silhouettes are drawn from original shapes inspired by the supplied brand
+// references, rather than a shared human body or a texture of a logo.
+export function drawAgent(canvas,agent,pose=0){
+ const a=agent||agents[0],ctx=canvas.getContext('2d');if(!ctx)return;
  ctx.clearRect(0,0,32,32);
- // Ambient stars, ground pixel shadow.
- px(5,5,1,1,a.color);px(26,8,1,1,a.color);px(27,21,1,1,a.shade);px(3,20,1,1,a.shade);
- px(9,29,14,1,a.dark);px(7,30,18,1,a.dark);
- // Head and body with stepped outlines.
- px(10,3,12,2,a.dark);px(7,5,18,3,a.dark);px(5,8,22,11,a.dark);
- px(7,19,18,3,a.dark);px(10,22,12,3,a.dark);
- px(9,24,14,4,a.dark);px(8,27,6,2,a.dark);px(18,27,6,2,a.dark);
- px(10,5,12,2,a.hair);px(8,7,16,3,a.hair);
- px(7,10,18,9,a.skin);px(9,19,14,2,a.skin);
- px(8,10,3,8,a.shade);px(22,11,3,7,a.shade);
- px(10,23,12,4,a.shade);px(10,24,12,2,a.color);px(10,27,4,1,a.hair);px(18,27,4,1,a.hair);
- px(12,14,2,3,a.dark);px(19,14,2,3,a.dark);px(12,14,1,1,'#fff');px(19,14,1,1,'#fff');
- px(15,19,3,1,a.dark);px(11,18,2,1,'#f1a7b4');px(21,18,2,1,'#f1a7b4');
- if(a.motif==='coder'){
-   px(10,6,13,3,a.hair);px(21,8,3,5,a.hair);px(8,8,5,3,a.hair);
-   px(10,13,6,1,'#78402e');px(10,17,6,1,'#78402e');px(10,14,1,3,'#78402e');px(15,14,1,3,'#78402e');px(17,13,6,1,'#78402e');px(17,17,6,1,'#78402e');px(17,14,1,3,'#78402e');px(22,14,1,3,'#78402e');px(16,14,1,1,'#78402e');
-   px(11,23,10,4,'#a95638');px(15,23,2,4,'#ffbc91');
- } else if(a.motif==='robot'){
-   px(15,1,2,5,a.color);px(14,0,4,2,'#e4fff5');px(4,11,3,6,a.shade);px(25,11,3,6,a.shade);
-   px(10,11,12,8,a.dark);px(11,12,10,6,'#174940');px(12,13,2,3,'#7affd0');px(19,13,2,3,'#7affd0');px(15,17,3,1,'#7affd0');px(14,23,4,3,'#f1ffee');
- } else if(a.motif==='seeker'){
-   px(7,7,8,3,a.hair);px(9,5,12,3,a.color);px(22,7,3,4,a.hair);px(6,9,1,8,a.color);px(25,9,1,8,a.color);
-   px(16,12,9,6,'#133d73');px(18,13,5,3,'#00e5ff');px(20,12,1,5,'#b5e7ff');px(15,15,1,1,a.color);
-   px(20,21,6,6,a.color);px(24,22,2,2,'#e9fcff');px(23,25,3,2,a.hair);
- } else if(a.motif==='scroll'){
-   px(9,4,14,3,a.hair);px(7,7,5,6,a.hair);px(21,7,5,7,a.hair);px(12,3,7,2,a.shade);px(21,4,2,4,'#f4ce81');px(22,2,1,3,'#f4ce81');
-   px(11,23,10,4,'#e8d9b7');px(9,22,3,6,'#efd28d');px(20,22,3,6,'#efd28d');px(13,24,5,1,'#9676bc');px(13,26,5,1,'#9676bc');px(14,21,2,2,'#ffd78c');
- } else if(a.motif==='spark'){
-   px(7,8,5,5,'#63c9ff');px(10,5,6,4,'#ac8aff');px(16,4,6,4,'#f89dc9');px(21,7,5,5,'#ffd17f');
-   px(15,23,2,5,'#fff');px(13,25,6,1,'#fff');px(24,3,1,5,'#fff7bb');px(22,5,5,1,'#fff7bb');px(4,15,1,4,'#a5ecff');px(3,16,3,1,'#a5ecff');
- } else if(a.motif==='visor'){
-   px(8,6,16,4,'#22232c');px(5,10,22,3,'#161721');px(10,12,13,3,'#1d2029');px(12,13,4,1,'#ffaf68');px(18,13,4,1,'#ffaf68');px(18,18,4,1,'#22232c');px(18,17,2,1,'#22232c');px(11,24,10,2,'#282b35');px(16,23,2,5,'#ffaf68');
+ const px=(x,y,w,h,c)=>{ctx.fillStyle=c;ctx.fillRect(x,y,w,h)};
+ const mask=(points)=>{
+   const inside=(x,y)=>{let hit=false;for(let i=0,j=points.length-1;i<points.length;j=i++){const [xi,yi]=points[i],[xj,yj]=points[j];if((yi>y)!==(yj>y)&&x<(xj-xi)*(y-yi)/(yj-yi)+xi)hit=!hit}return hit};
+   return (x,y)=>inside(x+.5,y+.5);
+ };
+ const oval=(cx,cy,rx,ry)=> (x,y)=>((x-cx)/rx)**2+((y-cy)/ry)**2<=1;
+ // The outer pixel border remains crisp at every canvas scale.
+ function shape(m,fill,edge=a.dark){
+   for(let y=0;y<32;y++)for(let x=0;x<32;x++){
+     if(m(x,y))px(x,y,1,1,typeof fill==='function'?fill(x,y):fill);
+     else if(edge&&(m(x-1,y)||m(x+1,y)||m(x,y-1)||m(x,y+1)))px(x,y,1,1,edge);
+   }
+ }
+ function path(points,c,width=1){
+   for(let i=1;i<points.length;i++){
+     let [x,y]=points[i-1], [tx,ty]=points[i],dx=Math.abs(tx-x),dy=-Math.abs(ty-y),sx=x<tx?1:-1,sy=y<ty?1:-1,e=dx+dy;
+     while(true){px(x,y,width,width,c);if(x===tx&&y===ty)break;const e2=2*e;if(e2>=dy){e+=dy;x+=sx}if(e2<=dx){e+=dx;y+=sy}}
+   }
+ }
+ const stride=pose===1?-1:pose===2?1:0;
+ function feet(color,outline=a.dark,ys=26){
+   const left=ys+(pose?stride:0),right=ys-(pose?stride:0);
+   px(9,left,5,5,outline);px(10,left+1,3,3,color);
+   px(18,right,5,5,outline);px(19,right+1,3,3,color);
+ }
+ function arms(color,y=19){
+   const l=pose?stride:0,r=pose?-stride:0;
+   px(2,y+l,5,5,a.dark);px(3,y+l+1,4,3,color);px(25,y+r,5,5,a.dark);px(25,y+r+1,4,3,color);
+ }
+ function face(x=16,y=16,ink='#15251f',happy=true){
+   px(x-5,y-2,2,4,ink);px(x+3,y-2,2,4,ink);
+   if(happy){px(x-2,y+4,4,1,ink);px(x-2,y+3,1,1,ink);px(x+1,y+3,1,1,ink)}
+ }
+ if(a.id==='claude'){
+   // A tiny terracotta coding block. Short arms and four stumpy feet.
+   for(let j=0;j<4;j++){const x=7+j*5,up=pose&&((j+pose)%2===0)?2:0;px(x,22-up,3,7,a.dark);px(x+1,22-up,2,6,'#bf694e')}
+   px(1,16+stride,6,5,a.dark);px(2,16+stride,5,4,'#d87b5c');
+   px(25,16-stride,6,5,a.dark);px(25,16-stride,5,4,'#d87b5c');
+   px(5,7,22,17,a.dark);px(6,8,20,15,'#d87b5c');px(6,8,20,2,'#e49674');px(6,21,20,2,'#bd6249');
+   px(10,12,2,4,'#171718');px(20,12,2,4,'#171718');px(14,19,4,1,'#8e4d3b');
+   px(8,17,2,1,'#eb9a77');px(22,17,2,1,'#eb9a77');
+ }else if(a.id==='chatgpt'){
+   // Six rounded loops form an ivory, woven little helper, with a green face.
+   feet('#c8e6d7');arms('#eaf7f1',18);
+   const lobes=[[16,7],[23,11],[23,19],[16,24],[9,19],[9,11]].map(([x,y])=>oval(x,y,6,6));
+   const m=(x,y)=>lobes.some(l=>l(x,y))||oval(16,15,7,9)(x,y);
+   shape(m,(x,y)=>y>22?'#b4d4c5':x<8?'#c9e5d9':'#f0fff7');
+   // Jagged ribbon cuts suggest the six-way interwoven geometry without a logo stamp.
+   const ink='#243d32';
+   path([[11,5],[11,11],[7,14],[5,14]],ink,2);
+   path([[20,4],[20,8],[15,11],[11,11]],ink,2);
+   path([[27,10],[22,10],[18,13]],ink,2);
+   path([[28,20],[22,20],[19,23],[19,28]],ink,2);
+   path([[12,27],[12,23],[8,20],[5,20]],ink,2);
+   shape(mask([[12,11],[20,11],[23,15],[20,21],[12,21],[9,16]]),'#d9f5e6',ink);
+   face(16,15,'#174035');px(10,18,1,1,'#86d3b0');px(21,18,1,1,'#86d3b0');
+ }else if(a.id==='deepseek'){
+   // Blue wave-shaped researcher; the white crescent is a face, not a whale.
+   feet('#4764ee');arms('#748cff',18);
+   const crest=mask([[17,9],[19,5],[23,7],[28,4],[28,9],[25,13],[25,22],[18,26],[10,26],[4,21],[3,14],[6,7],[13,4],[17,5]]);
+   shape(crest,(x,y)=>y>21?'#3752ce':x<7?'#849bff':'#546df5');
+   shape(mask([[7,12],[11,10],[17,12],[22,16],[23,21],[19,24],[12,23],[7,20],[5,16]]),(x,y)=>y>20?'#c9dbff':'#f2f5ff',null);
+   face(14,16,'#3346a0');px(22,10,2,1,'#b4c5ff');px(24,8,2,1,'#a8baff');
+ }else if(a.id==='qwen'){
+   // Angular violet prism, assembled from stepped geometric facets.
+   feet('#6855de');arms('#8b7af3',18);
+   const star=mask([[15,2],[19,2],[22,7],[27,7],[30,12],[26,17],[29,22],[24,26],[20,24],[16,29],[12,25],[7,26],[3,22],[6,17],[2,12],[7,7],[11,8]]);
+   shape(star,(x,y)=>x+y<21?'#a69aff':x-y>5?'#5745cc':y>22?'#4335b2':'#7061e5');
+   path([[15,4],[18,9],[26,9],[28,12]],'#d1caff',2);
+   path([[5,13],[10,13],[14,7]],'#4b3aaa',2);
+   path([[5,21],[9,21],[13,26]],'#b7afff',2);
+   path([[20,25],[22,20],[27,20]],'#b7afff',2);
+   shape(mask([[11,11],[21,11],[23,15],[16,23],[9,15]]),'#e1dcff','#4840a5');
+   face(16,15,'#392574',false);px(15,19,2,1,'#392574');
+ }else if(a.id==='gemini'){
+   // A bright four-point spark with discrete red, yellow, green and blue pixel bands.
+   feet('#60bba3');arms('#87b3ee',17);
+   const widths=[0,1,2,3,4,5,6,8,10,13,16,20,24,28,30,28,24,20,16,13,10,8,6,5,4,3,2,1];
+   const star=(x,y)=>y>=1&&y<widths.length+1&&Math.abs(x-15.5)<widths[y-1]/2;
+   const palette=(x,y)=>{
+     const dx=x-15.5,dy=y-15;
+     if(dy<-5&&Math.abs(dx)<-dy*.9)return y<7?'#f28c9a':'#e76e87';
+     if(dx<-6&&Math.abs(dy)<-dx*.9)return x<5?'#e4d66a':'#d7d96e';
+     if(dy>5&&Math.abs(dx)<dy*.9)return y>22?'#67cea2':'#56bda9';
+     if(dx>4)return x>24?'#5199ff':'#6faeff';
+     if(dx<-3&&dy<0)return '#e6bb88';
+     if(dx<-3)return '#b1dca1';
+     return '#a7cdfb';
+   };
+   shape(star,palette,'#283b5b');
+   face(16,15,'#213a58');px(10,18,2,1,'#f1a9b2');px(21,18,2,1,'#f1a9b2');
+ }else if(a.id==='grok'){
+   // A white slanted-eyed blob with a charcoal shell and tiny monochrome limbs.
+   feet('#c1c6c9','#16191d');arms('#c7cbcd',19);
+   const body=mask([[8,5],[15,3],[22,5],[26,9],[28,15],[28,22],[24,26],[8,26],[4,23],[3,16],[5,9]]);
+   shape(body,(x,y)=>y<7?'#37393d':y<10&&x>16?'#aeb2b5':y>22?'#aeb4b8':x<7?'#d2d5d6':'#f0f2f2','#171b1f');
+   path([[10,13],[12,15],[14,18]],'#22252a',3);
+   path([[20,10],[22,12],[24,15]],'#22252a',3);
+   px(15,21,3,1,'#83898e');px(7,11,2,2,'#fff');
  }
 }
 export function paintAgents(root=document) { root.querySelectorAll('canvas[data-agent]').forEach(c=>drawAgent(c,agents.find(a=>a.id===c.dataset.agent))); }
@@ -59,7 +127,7 @@ export function animateRoom(root=document){
  const ctx=canvas.getContext('2d');if(!ctx)return;
  const mode=canvas.parentElement.dataset.roomMode,busy=mode==='compose'||mode==='loading';
  const motion=matchMedia('(prefers-reduced-motion: reduce)');
- const sprites=agents.map(a=>{const c=document.createElement('canvas');c.width=c.height=32;drawAgent(c,a);return c});
+ const sprites=agents.map(a=>[0,1,2].map(pose=>{const c=document.createElement('canvas');c.width=c.height=32;drawAgent(c,a,pose);return c}));
  let frame=0,last=-1,stopped=false;
  const px=(x,y,w,h,c)=>{ctx.fillStyle=c;ctx.fillRect(Math.round(x),Math.round(y),Math.round(w),Math.round(h))};
  const label=(str,x,y,color,size=8,align='left')=>{ctx.fillStyle=color;ctx.font=size+'px VT323, monospace';ctx.textAlign=align;ctx.textBaseline='top';ctx.fillText(str,Math.round(x),Math.round(y))};
@@ -101,7 +169,7 @@ export function animateRoom(root=document){
      if(phase===2||phase===3)px(x+w/2-1,y+5,phase===2?3:6,h-10,'#fff7d8');
    }else{ // Grok: a fictional X feed, with scrolling posts.
      label('X',x+3,y+3,'#f5f7f3',10);
-     for(let j=0;j<3;j++){const yy=y+5+((j*8+b*2)%(h-7));px(x+12,yy,3,3,j%2?'#b7bbbf':'#ecae7e');px(x+17,yy,w-21,1,'#d3d6d5');px(x+17,yy+2,w-23,1,'#66756f')}
+     for(let j=0;j<3;j++){const yy=y+5+((j*8+b*2)%(h-7));px(x+12,yy,3,3,j%2?'#b7bbbf':'#c9cbcf');px(x+17,yy,w-21,1,'#d3d6d5');px(x+17,yy+2,w-23,1,'#66756f')}
    }
  }
  function desk(s,t){
@@ -136,16 +204,14 @@ export function animateRoom(root=document){
    const sy=Math.round(baseY+travel*(busy?15:7)-(running?stride*3:busy?runBeat%2:0));
    // A shadow follows the agent across the floor.
    px(sx+size*.22,sy+size-2,size*.58,3,'#0a1710');
-   ctx.drawImage(sprites[i],sx,sy,size,size);
+   ctx.drawImage(sprites[i][running?stride+1:0],sx,sy,size,size);
    if(running){
-     px(sx+size*.29+(stride?2:-2),sy+size-5,5,4,a.shade);px(sx+size*.57+(stride?-2:2),sy+size-5,5,4,a.dark);
      for(let j=0;j<3;j++)px(sx+(dir>0?-5:size+2)-dir*j*3,sy+size-10+j*3,3,1,j===0?a.color:'#4e755d');
    }else if(i===4){
      const flip=(Math.floor(t*(busy?12:2))%5===1);
      px(sx+size/2-9,sy+size-9,18,6,'#7f7354');px(sx+size/2-8,sy+size-9,7,5,'#e8d9a7');px(sx+size/2+1,sy+size-9,7,5,'#f4e8c3');
      if(flip)px(sx+size/2,sy+size-14,6,5,'#fff2ca');
    }else{
-     px(sx+size-6,sy+size-11+(runBeat%2)*2,5,3,a.skin);
      if(i===1) {px(sx+size-3,sy+size-15,5,2,'#b3e5ca');px(sx+size+2,sy+size-16,1,4,a.color)}
    }
    if(busy&&!reduced){
