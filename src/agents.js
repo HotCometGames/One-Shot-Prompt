@@ -152,12 +152,50 @@ export function drawPromptWordmark(canvas){
    for(const {glyph,x,color} of letters){
      if(!glyph)continue;
      ctx.fillStyle=override||color;
-     glyph.forEach((row,y)=>[...row].forEach((bit,col)=>{if(bit==='1')ctx.fillRect(x+col+dx,y+dy,1,1)}));
+     glyph.forEach((row,y)=>[...row].forEach((bit,col)=>{if(bit==='1')ctx.fillRect(x+col+dx,y+dy,2,1)}));
    }
  }
  paint(-1,0,'#207f3c'); // Solid, one-pixel green offset rather than a soft glow.
  paint(1,1,'#020703');
  paint(0,0);
+}
+// Use the original VT323 letterforms as the artwork, then convert every
+// sample into a fully opaque square pixel. The fallback above is only used
+// if the Google font is unavailable.
+let wordmarkFontReady=false,wordmarkFontPromise;
+function rasterizeVT323(canvas,size){
+ if(canvas.dataset.bitmapFontSize===String(size))return;
+ const scratch=document.createElement('canvas'),sample=scratch.getContext('2d',{willReadFrequently:true});
+ if(!sample)return;
+ const font=`${size}px "VT323"`,prefix='ONE SHOT ',suffix='PROMPT';
+ sample.font=font;
+ const wordBreak=sample.measureText(prefix).width;
+ scratch.width=Math.ceil(sample.measureText(prefix+suffix).width)+8;
+ scratch.height=Math.ceil(size*1.6)+8;
+ sample.font=font;sample.textBaseline='alphabetic';sample.fillStyle='#fff';
+ const baseline=Math.ceil(size*1.15);
+ sample.fillText(prefix,4,baseline);
+ sample.fillText(suffix,4+wordBreak,baseline);
+ const pixels=sample.getImageData(0,0,scratch.width,scratch.height).data,points=[];
+ let left=scratch.width,right=0,top=scratch.height,bottom=0;
+ for(let y=0;y<scratch.height;y++)for(let x=0;x<scratch.width;x++){
+   if(pixels[(y*scratch.width+x)*4+3]<128)continue;
+   points.push({x,y,color:x<4+wordBreak?'#e9fff0':'#9affad'});
+   left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,y);bottom=Math.max(bottom,y);
+ }
+ if(!points.length)return;
+ canvas.width=right-left+3;canvas.height=bottom-top+2;
+ const ctx=canvas.getContext('2d');
+ for(const [dx,dy,override] of [[-1,0,'#207f3c'],[1,1,'#020703'],[0,0,null]]){
+   for(const p of points){ctx.fillStyle=override||p.color;ctx.fillRect(p.x-left+1+dx,p.y-top+dy,1,1)}
+ }
+ canvas.dataset.bitmapFontSize=String(size);
+}
+function loadWordmarkFont(root){
+ const canvas=root.querySelector('[data-prompt-wordmark]');
+ if(!canvas||!document.fonts?.load)return;
+ wordmarkFontPromise??=document.fonts.load('24px "VT323"','ONE SHOT PROMPT').then(faces=>{wordmarkFontReady=faces.length>0;return wordmarkFontReady}).catch(()=>false);
+ wordmarkFontPromise.then(ready=>{if(ready&&canvas.isConnected)fitPromptWordmark(root)});
 }
 export function fitPromptWordmark(root=document){
  const canvas=root.querySelector('[data-prompt-wordmark]');if(!canvas)return;
@@ -166,8 +204,20 @@ export function fitPromptWordmark(root=document){
  // Match the old VT323 sizing while restricting scaling to whole device pixels.
  const room=heading.closest('.agent-room'),gap=parseFloat(style.columnGap)||0;
  const available=room.clientWidth-28-(mascot?.getBoundingClientRect().width||0)-gap;
- const target=Math.min(parseFloat(style.fontSize)*6.2,available);
- const scale=Math.max(1,Math.min(Math.round(target*dpr/canvas.width),Math.floor(available*dpr/canvas.width)))/dpr;
+ const target=Math.min(parseFloat(style.fontSize)*1.14,available/6.2);
+ let scale;
+ if(wordmarkFontReady){
+   // Pick an integer physical-pixel pitch near the laboratory's sprite scale.
+   scale=Math.max(1,Math.round(target*dpr/24))/dpr;
+   let nativeSize=Math.max(8,Math.round(target/scale));
+   rasterizeVT323(canvas,nativeSize);
+   if(canvas.width*scale>available){
+     nativeSize=Math.max(8,Math.floor(nativeSize*available/(canvas.width*scale)));
+     rasterizeVT323(canvas,nativeSize);
+   }
+ }else{
+   scale=Math.max(1,Math.min(Math.round(target*6.2*dpr/canvas.width),Math.floor(available*dpr/canvas.width)))/dpr;
+ }
  canvas.style.width=canvas.width*scale+'px';
  canvas.style.height=canvas.height*scale+'px';
  // Snap the whole centered heading to the same physical pixel grid.
@@ -184,6 +234,7 @@ export function paintAgents(root=document) {
  root.querySelectorAll('canvas[data-prompt-mascot]').forEach(drawPromptMascot);
  root.querySelectorAll('canvas[data-prompt-wordmark]').forEach(drawPromptWordmark);
  fitPromptWordmark(root);
+ loadWordmarkFont(root);
 }
 export const heroScene = (started=false) => `<div class="agent-scene"><div class="scene-grid" aria-hidden="true"></div><div class="scene-wiring" aria-hidden="true"><i></i><i></i><i></i><i></i></div><div class="token-stream" aria-hidden="true"><span>0110 1011</span><span>0x A7</span><span>0101 0010</span><span>CTX_01</span></div><div class="monitor-bank left-bank">${agents.slice(0,3).map(agentScreen).join('')}</div><div class="hero-center"><div class="system-label"><span class="status-dot"></span> DAILY PROMPT TERMINAL</div><div class="hero-logo" aria-label="One Shot Prompt"><span data-text="ONE SHOT">ONE SHOT</span><span data-text="PROMPT">PROMPT</span></div><p>One prompt. One shot. Infinite creativity.</p>${started?'':'<button class="button primary hero-cta" data-start aria-expanded="false">START PROMPT <span aria-hidden="true">▸▸</span></button>'}<div class="hero-hint">NEW CHALLENGE EVERY DAY <span class="blink">_</span></div></div><div class="monitor-bank right-bank">${agents.slice(3).map(agentScreen).join('')}</div><div class="scene-floor" aria-hidden="true"></div></div>`;
 
