@@ -23,7 +23,7 @@ export function createMockService(storage, clock=()=>new Date(), wait=delay) {
       if(!prompt.trim()||prompt.length>challenge.promptLimit)throw Error('Enter a valid prompt.');
       if(data.attempts[challengeId])throw Error('You already used your shot today.');
       data.attempts[challengeId]={id:'attempt-'+challengeId,challengeId,prompt,status:'loading'};write(data);
-      await wait(1050);
+      await wait(2400);
       data=read();const attempt=data.attempts[challengeId];
       attempt.status='complete';attempt.kind='gravity';attempt.title='';attempt.description='';attempt.tags=[];attempt.claimed=!!data.session;
       write(data);return attempt;

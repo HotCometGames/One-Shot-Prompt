@@ -12,6 +12,10 @@ Open http://localhost:5173. It can also be served by any static HTTP host, inclu
 npm test
 ```
 
+## Visual design
+- Original retro AI terminal: VT323, dark navy, cyan bordered panels, six model-themed pixel mascots, scan lines and inference animation.
+- Sound and animation settings are local; sound defaults off and system reduced-motion is respected. All characters and progress are decorative demo representations, not live model status.
+
 ## Prototype behavior
 - Today: daily UTC countdown, prompt input with 1,500-character cap, confirmation, simulated loading, and a canned interactive HTML result; title/description/tags fields; one shot per UTC day on this browser.
 - Explore: fictional demo accounts, playable projects, daily and all-time leaderboards, trending/recent sort, tag filtering, toggleable local likes and detail links.

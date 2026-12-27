@@ -3,26 +3,29 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f5f1e6">
+  <meta name="theme-color" content="#050A14">
   <meta name="description" content="One challenge. One prompt. Make it count.">
   <title>One Shot Prompt</title>
   <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=VT323&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="./src/styles.css">
 </head>
 <body>
   <header class="site-header">
     <div class="header-inner">
-      <a href="#today" class="wordmark" aria-label="One Shot Prompt home"><span class="logo-mark" aria-hidden="true">↗</span><span>one shot<span class="logo-period">.</span><small>prompt</small></span></a>
+      <div class="header-left"><button class="icon-button" data-menu aria-label="Menu" title="Menu"><span class="pixel-menu" aria-hidden="true"></span></button><a href="#today" class="wordmark" aria-label="One Shot Prompt home"><span class="logo-mark" aria-hidden="true">▸</span><span>ONE SHOT<span class="logo-period">.</span></span></a></div>
       <nav aria-label="Main navigation">
         <a href="#today" data-nav="today">Today</a>
         <a href="#explore" data-nav="explore">Explore</a>
         <a href="#profile" data-nav="profile">Profile</a>
       </nav>
-      <button class="button small outline" id="account-button">Sign in</button>
+      <div class="header-tools"><button class="icon-button" data-sound aria-label="Sound off" title="Toggle sound" aria-pressed="false"><span class="pixel-sound" aria-hidden="true"></span></button><button class="icon-button" data-settings aria-label="Settings" title="Settings"><span class="pixel-gear" aria-hidden="true"></span></button><button class="button small outline" id="account-button">Sign in</button></div>
     </div>
   </header>
   <main id="app" tabindex="-1"></main>
-  <footer class="site-footer"><span>ONE SHOT PROMPT <span class="muted">/ BY HOT COMET GAMES</span></span><span>Frontend demo · Local data only</span></footer>
+  <footer class="site-footer"><span>ONE SHOT PROMPT <span class="muted">/ BY HOT COMET GAMES</span></span><span>DEMO BUILD / LOCAL SYSTEM</span></footer>
   <dialog id="dialog"><div id="dialog-content"></div></dialog>
   <div id="toast" role="status" aria-live="polite"></div>
   <script type="module" src="./src/app.js"></script>
