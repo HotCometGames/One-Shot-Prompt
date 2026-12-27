@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f1e6">
+  <meta name="description" content="One challenge. One prompt. Make it count.">
+  <title>One Shot Prompt</title>
+  <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./src/styles.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <a href="#today" class="wordmark" aria-label="One Shot Prompt home"><span class="logo-mark" aria-hidden="true">↗</span><span>one shot<span class="logo-period">.</span><small>prompt</small></span></a>
+      <nav aria-label="Main navigation">
+        <a href="#today" data-nav="today">Today</a>
+        <a href="#explore" data-nav="explore">Explore</a>
+        <a href="#profile" data-nav="profile">Profile</a>
+      </nav>
+      <button class="button small outline" id="account-button">Sign in</button>
+    </div>
+  </header>
+  <main id="app" tabindex="-1"></main>
+  <footer class="site-footer"><span>ONE SHOT PROMPT <span class="muted">/ BY HOT COMET GAMES</span></span><span>Frontend demo · Local data only</span></footer>
+  <dialog id="dialog"><div id="dialog-content"></div></dialog>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <script type="module" src="./src/app.js"></script>
+</body>
+</html>
