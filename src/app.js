@@ -1,5 +1,5 @@
 import { api, rank, tagsFrom } from './services.js';
-import { agents, agentScreen, agentRoom, animateRoom, paintAgents } from './agents.js?v=calm-logo-1';
+import { agents, agentScreen, agentRoom, animateRoom, paintAgents } from './agents.js?v=readable-lab-1';
 const app=document.querySelector('#app'), dialog=document.querySelector('#dialog'), dc=document.querySelector('#dialog-content'), accountButton=document.querySelector('#account-button');
 const esc = v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const icons={heart:'♡',play:'▶',share:'↗',refresh:'↻',expand:'⛶',clock:'◷'};

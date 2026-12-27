@@ -138,17 +138,18 @@ export function paintAgents(root=document) {
 export const heroScene = (started=false) => `<div class="agent-scene"><div class="scene-grid" aria-hidden="true"></div><div class="scene-wiring" aria-hidden="true"><i></i><i></i><i></i><i></i></div><div class="token-stream" aria-hidden="true"><span>0110 1011</span><span>0x A7</span><span>0101 0010</span><span>CTX_01</span></div><div class="monitor-bank left-bank">${agents.slice(0,3).map(agentScreen).join('')}</div><div class="hero-center"><div class="system-label"><span class="status-dot"></span> DAILY PROMPT TERMINAL</div><div class="hero-logo" aria-label="One Shot Prompt"><span data-text="ONE SHOT">ONE SHOT</span><span data-text="PROMPT">PROMPT</span></div><p>One prompt. One shot. Infinite creativity.</p>${started?'':'<button class="button primary hero-cta" data-start aria-expanded="false">START PROMPT <span aria-hidden="true">▸▸</span></button>'}<div class="hero-hint">NEW CHALLENGE EVERY DAY <span class="blink">_</span></div></div><div class="monitor-bank right-bank">${agents.slice(3).map(agentScreen).join('')}</div><div class="scene-floor" aria-hidden="true"></div></div>`;
 
 // A little team in one shared pixel-art lab. The entire scene is drawn locally.
-export const agentRoom=(mode,content)=>`<div class="agent-room" data-room-mode="${mode}"><canvas class="room-canvas" data-room-canvas aria-hidden="true"></canvas><div class="room-vignette" aria-hidden="true"></div><div class="room-content">${content}</div></div>`;
+export const agentRoom=(mode,content)=>`<div class="agent-room" data-room-mode="${mode}"><canvas class="room-canvas" data-room-canvas aria-hidden="true"></canvas><div class="room-vignette" aria-hidden="true"></div><div class="room-labels" aria-label="AI agents">${agents.map(a=>`<span class="room-agent-name" style="--model-color:${a.color}">${a.name}</span>`).join('')}</div><div class="room-content">${content}</div></div>`;
 let stopRoom=()=>{};
 export function animateRoom(root=document){
  stopRoom();
  const canvas=root.querySelector('[data-room-canvas]');if(!canvas)return;
  const ctx=canvas.getContext('2d');if(!ctx)return;
+ const nameLabels=[...canvas.parentElement.querySelectorAll('.room-agent-name')];
  const mode=canvas.parentElement.dataset.roomMode,loading=mode==='loading',busy=mode==='compose'||loading;
  const pace=loading ? 1 : busy ? 0.6 : 0;
  const motion=matchMedia('(prefers-reduced-motion: reduce)');
  const sprites=agents.map(a=>[0,1,2].map(pose=>{const c=document.createElement('canvas');c.width=c.height=32;drawAgent(c,a,pose);return c}));
- let frame=0,last=-1,stopped=false;
+ let frame=0,last=-1,stopped=false,labelLayout="";
  const px=(x,y,w,h,c)=>{ctx.fillStyle=c;ctx.fillRect(Math.round(x),Math.round(y),Math.round(w),Math.round(h))};
  const label=(str,x,y,color,size=8,align='left')=>{ctx.fillStyle=color;ctx.font=size+'px VT323, monospace';ctx.textAlign=align;ctx.textBaseline='top';ctx.fillText(str,Math.round(x),Math.round(y))};
  const line=(x1,y1,x2,y2,color)=>{ctx.strokeStyle=color;ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(Math.round(x1)+.5,Math.round(y1)+.5);ctx.lineTo(Math.round(x2)+.5,Math.round(y2)+.5);ctx.stroke()};
@@ -208,7 +209,6 @@ export function animateRoom(root=document){
    px(x+6,y+15,11,4,'#b6b49a');px(x+7,y+16,7,1,'#6a8876');
    px(x+20,y+11,4,7,'#9cbaa0');px(x+24,y+13,2,3,'#9cbaa0');px(x+21,y+11,2,1,'#44392c');
    px(x+3,y+34,18,8,'#132e20');px(x+6,y+32,14,4,'#385b45');px(x+9,y+42,6,2,'#0b1c14');
-   label(a.name,x+2,y-18,a.color,9);
    // Cables actually reach into the floor.
    line(x+w-4,y+29,x+w-4,y+h+2,'#3b6650');px(x+w-6,y+h,4,2,'#76ad83');
  }
@@ -278,6 +278,18 @@ export function animateRoom(root=document){
    const cols=small?2:3,rows=6/cols,sw=small?76:104,sh=small?46:50;
    const first=wall+(small?26:28),lastRow=Math.min(floorEnd-sh-34,Math.round(h*(small?.70:.64)));
    const stations=agents.map((a,i)=>{const row=Math.floor(i/cols),col=i%cols;return {i,x:Math.round((col+.5)*w/cols-sw/2),y:Math.round(first+(lastRow-first)*row/(rows-1)),w:sw,h:sh,dir:col===0?1:col===cols-1?-1:i%2?1:-1}});
+   // Render model names in the DOM, not the low-resolution scenery canvas.
+   // Anchor them above each monitor and only update their positions when the layout changes.
+   const layoutKey=`${w}:${h}:${small}`;
+   if(labelLayout!==layoutKey){
+     labelLayout=layoutKey;
+     stations.forEach(({i,x,y,w:sw})=>{
+       const name=nameLabels[i];if(!name)return;
+       name.style.left=`${(x+sw/2)/w*100}%`;
+       name.style.top=`${(y-17)/h*100}%`;
+       name.style.visibility='visible';
+     });
+   }
    // Floor cable trays connect all desks to the same machine room.
    for(const s of stations){const cx=s.x+s.w-4;line(cx,s.y+s.h,cx,s.y+s.h+8,'#385c43');line(cx,s.y+s.h+8,w/2,s.y+s.h+8,'#385c43');const p=(Math.floor(t*(8+pace*13))+s.i*17)%Math.max(1,Math.abs(w/2-cx));px(cx+(w/2>cx?1:-1)*p,s.y+s.h+8,3,1,'#66cc83')}
    // A communal supply cart and papers in the central aisle.
