@@ -1,0 +1,31 @@
+{
+  "$schema": "https://supabase.com/schemas/config/v1.json",
+  "project_id": "one-shot-prompt",
+  // Only intended settings are declared. Review config diff before pushing.
+  "api": {
+    "auto_expose_new_tables": false
+  },
+  "db": {
+    "migrations": { "enabled": true },
+    "seed": { "enabled": false }
+  },
+  "auth": {
+    "site_url": "https://hotcometgames.github.io/One-Shot-Prompt/",
+    "additional_redirect_urls": [
+      "http://localhost:5173/",
+      "http://127.0.0.1:5173/"
+    ],
+    "enable_anonymous_sign_ins": false
+    // Google is intentionally not declared until its credentials and callback
+    // configuration have been reviewed. Guests use signed game sessions, not
+    // permanent anonymous Supabase Auth users.
+    // , "external": {
+    //   "google": {
+    //     "enabled": true,
+    //     "client_id": "env(SUPABASE_AUTH_EXTERNAL_GOOGLE_CLIENT_ID)",
+    //     "secret": "env(SUPABASE_AUTH_EXTERNAL_GOOGLE_SECRET)"
+    //   }
+    // }
+  }
+  // No storage buckets, Realtime settings, paid add-ons, or functions declared.
+}

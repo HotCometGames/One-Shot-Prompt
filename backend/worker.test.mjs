@@ -54,3 +54,25 @@ test('signed guest token resolves via hash and rejects tampering',async()=>{
     assert.equal(invalid.status,401);
   } finally {globalThis.fetch=original;}
 });
+
+test('modern secret key uses apikey header, user JWT is verified with publishable key',async()=>{
+  const modern={...env,SUPABASE_PUBLISHABLE_KEY:'sb_publishable_test',SUPABASE_SECRET_KEY:'sb_secret_test'};
+  const original=globalThis.fetch;
+  try {
+    globalThis.fetch=async(url,options)=>{
+      if(url.endsWith('/auth/v1/user')){
+        assert.equal(options.headers.apikey,'sb_publishable_test');
+        assert.equal(options.headers.Authorization,'Bearer user-token');
+        return response({id});
+      }
+      if(url.endsWith('/rpc/set_vote')){
+        assert.equal(options.headers.apikey,'sb_secret_test');
+        assert.equal(options.headers.Authorization,undefined);
+        return response({liked:true,likes:1});
+      }
+      throw Error('Unexpected call '+url);
+    };
+    const r=await worker.fetch(req('/vote','POST',{projectId:other,liked:true},{Authorization:'Bearer user-token'}),modern);
+    assert.equal(r.status,200);
+  } finally {globalThis.fetch=original;}
+});

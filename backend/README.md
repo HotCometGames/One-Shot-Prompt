@@ -1,6 +1,6 @@
 # One Shot Prompt — backend foundation
 
-This phase is deliberately additive: the existing GitHub Pages UI, `src/services.js`, demo data and mock generation stay intact. Do not switch production traffic until the database, real model, moderation and isolated content delivery pass deployment tests. This branch contains no real credentials and does not enable any paid resource.
+This phase is deliberately additive: the existing GitHub Pages UI, `src/services.js`, demo data and mock generation stay intact. Do not switch production traffic until the database, real model, moderation and isolated content delivery pass deployment tests. This branch contains only browser-safe public configuration, no privileged credentials, and does not enable any paid resource.
 
 ## Contents
 
@@ -26,8 +26,8 @@ Store these only in deployment bindings/secrets:
 | Binding | Purpose |
 |---|---|
 | SUPABASE_URL | Project URL |
-| SUPABASE_ANON_KEY | Public/anon key for Auth token verification |
-| SUPABASE_SERVICE_ROLE_KEY | Privileged server-only DB role |
+| SUPABASE_PUBLISHABLE_KEY | Public key for Auth token verification (legacy SUPABASE_ANON_KEY also supported) |
+| SUPABASE_SECRET_KEY | Privileged server-only key (legacy SUPABASE_SERVICE_ROLE_KEY also supported) |
 | GUEST_SIGNING_SECRET | Random secret, at least 32 bytes of entropy; never public |
 | ALLOWED_ORIGINS | Comma-separated exact first-party frontend origins |
 | API_RATE_LIMITER | Trusted Cloudflare rate limiter binding; tune quotas prior to launch |
@@ -72,3 +72,48 @@ The Worker verifies access tokens against Supabase Auth. Guests receive a signed
 ## Verification
 
 Run `node --test backend/worker.test.mjs` with Node 20+ (no dependencies). This exercises origin checks, authentication, request-identity spoofing, signed guest tokens, rate-limit fail-closed behavior and disabled inference. The SQL test is prepared but must run against an actual disposable Supabase/Postgres environment. Before launch also test concurrent reservations/claims, simultaneous votes and finalization, OAuth callbacks, moderation and deletion, RLS with real anon/authenticated tokens, storage lifecycle, isolated iframe behavior, and infrastructure costs.
+
+
+## Connection to the existing hosted project
+
+Project ref: `nggmyngejzkusoevebdx`. The CLI and JavaScript SDK are installed as project dependencies, and `supabase/config.jsonc` declares only intended project settings for review (do not push yet). The public connection values are in `.env.example`; copy it to `.env.local` in your checkout, which Git ignores. Do not add actual secrets to version control. The local server serves only frontend assets, not env files, configuration, or backend source.
+
+The real SDK connection module is `src/supabase-client.js` and is deliberately not activated inside the current game. Execute:
+
+```sh
+npm ci
+# Create .env.local from .env.example only if .env.local does not already exist.
+npm run supabase:check
+npm run supabase:build
+npm test
+npm run supabase:test-schema
+npm run dev
+```
+
+The SDK read-only probe reached Supabase and received PGRST205 for the absent/unavailable `public.challenges` table. The Auth health check succeeded. This verifies the project endpoint/key but not database schema completeness. The SDK will read a row once an appropriate publicly readable table is available; no temporary table or production data was created. The generated browser bundle exposes the public URL and publishable key only; build output is ignored and must be included in a future production frontend build. Google OAuth client methods are ready but provider configuration and real sign-in remain pending.
+
+### Owner login and migration approval
+
+Run these in the repository checkout in your own terminal:
+
+```sh
+npx supabase login
+npx supabase link --project-ref nggmyngejzkusoevebdx
+npx supabase migration list --remote
+npx supabase db push --dry-run --remote
+npx supabase config diff
+```
+
+Use the browser login prompts and do not paste any tokens or database passwords into chat. The CLI session is local to the terminal where you authenticate, not shared with ChatGPT's managed workspace. Review and approve the preview before executing any hosted write. If existing hosted tables are present, do not apply the foundation until the schema is compared; a remote baseline/pull must also be explicitly approved. No `db push`, `config push`, storage changes, or Edge Function deployments were performed. No Edge Functions are required for the current planned Worker stack.
+
+The requested `npx plugins add supabase-community/supabase-plugin --yes` command returned repository not found in the managed workspace. The fallback `codex mcp add` could not persist to its read-only global config. On a Codex installation you control, project-scoped read-only inspection can be configured with:
+
+```sh
+codex mcp add supabase-one-shot --url 'https://mcp.supabase.com/mcp?project_ref=nggmyngejzkusoevebdx&read_only=true'
+```
+
+The first MCP connection prompts for Supabase sign-in. Restart the agent if required. For ChatGPT, connect the official Supabase app instead; only approved write operations should use an authorized write-capable connection.
+
+### Embedded PostgreSQL test caveat
+
+`npm run supabase:test-schema` applies all three migrations to an ephemeral PGlite PostgreSQL instance with stubbed Supabase Auth schema/roles, then runs the rollback-only SQL smoke test. This validates SQL syntax and basic transactional behavior independently of the hosted project. It does not verify the real hosted Auth schema, PostgREST grants, database extensions/version, concurrency, OAuth settings, or production security. Use the real linked database after approval to verify those separately.

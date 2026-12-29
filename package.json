@@ -5,6 +5,17 @@
   "type": "module",
   "scripts": {
     "dev": "node serve.mjs",
-    "test": "node --test tests/*.test.js"
+    "test": "node --test tests/*.test.js backend/*.test.mjs",
+    "supabase:check": "node --env-file-if-exists=.env.local scripts/check-supabase.mjs",
+    "supabase:build": "node --env-file-if-exists=.env.local scripts/build-supabase-client.mjs",
+    "supabase:test-schema": "node scripts/test-supabase-schema.mjs"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.4",
+    "esbuild": "^0.28.2",
+    "supabase": "^3.8.0"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.121.0"
   }
 }

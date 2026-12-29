@@ -15,9 +15,13 @@ const safeAttempt = a => a ? {id:a.id,challengeId:a.challenge_id,status:a.status
 
 function allowedOrigins(env) { return (env.ALLOWED_ORIGINS||'').split(',').map(x=>x.trim()).filter(Boolean); }
 function service(env) {
-  if(!env.SUPABASE_URL||!env.SUPABASE_SERVICE_ROLE_KEY||!env.SUPABASE_ANON_KEY) bad(503,'Backend is not configured.');
+  const publicKey=env.SUPABASE_PUBLISHABLE_KEY||env.SUPABASE_ANON_KEY;
+  const serverKey=env.SUPABASE_SECRET_KEY||env.SUPABASE_SERVICE_ROLE_KEY;
+  if(!env.SUPABASE_URL||!serverKey||!publicKey) bad(503,'Backend is not configured.');
   const root=env.SUPABASE_URL.replace(/\/$/,'');
-  const headers={apikey:env.SUPABASE_SERVICE_ROLE_KEY,Authorization:'Bearer '+env.SUPABASE_SERVICE_ROLE_KEY,'Content-Type':'application/json'};
+  // New secret keys aren't JWTs; use apikey only. Legacy service_role JWTs
+  // continue to require their existing Bearer header.
+  const headers={apikey:serverKey,'Content-Type':'application/json',...(env.SUPABASE_SECRET_KEY?{}:{Authorization:'Bearer '+serverKey})};
   async function call(path,options={}) {
     const res=await fetch(root+path,{...options,headers:{...headers,...options.headers}});
     const data=await res.json().catch(()=>null);
@@ -37,7 +41,7 @@ function service(env) {
     rows:(table,query)=>call('/rest/v1/'+table+'?'+new URLSearchParams(query)),
     async user(token) {
       if(!token) return null;
-      const res=await fetch(root+'/auth/v1/user',{headers:{apikey:env.SUPABASE_ANON_KEY,Authorization:'Bearer '+token}});
+      const res=await fetch(root+'/auth/v1/user',{headers:{apikey:publicKey,Authorization:'Bearer '+token}});
       if(!res.ok) { if(res.status===401||res.status===403) bad(401,'Sign in again.');bad(502,'Authentication unavailable.'); }
       const user=await res.json();
       if(!UUID.test(user.id)||user.is_anonymous) bad(401,'Registered account required.');
