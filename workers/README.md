@@ -31,8 +31,7 @@ upgrade or enable paid resources.
 All generation, Groq and maintenance flags are false; no cron triggers,
 R2, paid plan, payment details or credentials are configured. Set required
 runtime secrets in each staging Worker's Dashboard Settings, never in Git,
-build variables, or frontend Pages: SUPABASE_PUBLISHABLE_KEY and
-SUPABASE_SECRET_KEY for each, GUEST_SIGNING_SECRET for API only. Provider
+build variables, or frontend Pages: SUPABASE_SECRET_KEY for each, GUEST_SIGNING_SECRET for API only. The verified modern PUBLIC SUPABASE_PUBLISHABLE_KEY is configured in both Wrangler files. Provider
 secrets are intentionally deferred. Existing runtime dashboard vars are
 preserved by keep_vars; config-defined flags still must remain disabled.
 Frontend mode and published game remain untouched.

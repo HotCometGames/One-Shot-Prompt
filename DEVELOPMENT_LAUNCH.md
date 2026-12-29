@@ -27,10 +27,11 @@ a mocked button test cannot establish actual Google/Supabase authorization.
 
 1. Use the existing free Supabase project only after a safe staging-test plan.
    The three foundation migrations already exist. The development-only
-   fourth migration `20261229070651_staging_quota_cleanup_and_review.sql`
-   and fifth migration `20261229082149_pinned_groq_provider_budget.sql`
-   must be reviewed and applied in order to an approved staging database before
-   enabling generation or moderation. No new hosted migration has been applied.
+   fourth migration `20261229112559_staging_quota_cleanup_and_review.sql`
+   and fifth migration `20261229112609_pinned_groq_provider_budget.sql`
+   were applied in order to the approved staging Supabase project on December 29, 2026.
+   Filenames match the recorded hosted versions; generation and moderation remain
+   disabled until the staged runtime and owner tests pass.
    Create a real, pinned provider/model configuration and scheduled challenge
    after confirming the provider's model revision and tested limits. Do not
    seed fake ranked projects. Verify OAuth, RLS, real authenticated votes, and

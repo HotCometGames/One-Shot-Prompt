@@ -16,7 +16,8 @@
     "GROQ_ENABLED": "false",
     "GROQ_FREE_PLAN_CONFIRMED": "false",
     "MAINTENANCE_ENABLED": "false",
-    "DAILY_GENERATION_LIMIT": "10"
+    "DAILY_GENERATION_LIMIT": "10",
+    "SUPABASE_PUBLISHABLE_KEY": "sb_publishable_VMdJcn37bU1GMQaauP5LPw_AVT16XR1"
   },
   "d1_databases": [
     {
