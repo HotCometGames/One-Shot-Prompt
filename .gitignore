@@ -4,7 +4,8 @@ node_modules/
 test-results/
 screenshots/
 !.env.example
-src/generated/
+src/generated/*
+!src/generated/supabase-client.js
 supabase/.temp/
 supabase/.branches/
 supabase/signing_keys.json
