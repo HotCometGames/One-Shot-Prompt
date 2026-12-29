@@ -1,4 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
+import { readVerifiedAccount, observeVerifiedAccount } from './auth-account.js';
 
 /**
  * One Shot Prompt public-data and Auth client. All sensitive writes (votes,
@@ -56,6 +57,8 @@ export function createGameSupabase({ url, publishableKey, fetch, browser = typeo
       if (error) throw error;
       return data.session;
     },
+    async getVerifiedAccount() { return readVerifiedAccount(client); },
+    observeAccount(onChange,onError) { return observeVerifiedAccount(client,onChange,onError); },
     // The trusted Worker still verifies the JWT before processing writes.
     async accessToken() {
       const {data,error}=await client.auth.getSession();
@@ -67,7 +70,7 @@ export function createGameSupabase({ url, publishableKey, fetch, browser = typeo
       const callback = new URL(redirectTo ?? window.location.href);
       if(callback.origin!==window.location.origin) throw new Error('OAuth redirect must stay on the app origin.');
       callback.hash=''; callback.search='';
-      const {data,error}=await client.auth.signInWithOAuth({provider:'google',options:{redirectTo:callback.href}});
+      const {data,error}=await client.auth.signInWithOAuth({provider:'google',options:{redirectTo:callback.href,scopes:'openid'}});
       if(error)throw error;
       return data;
     },

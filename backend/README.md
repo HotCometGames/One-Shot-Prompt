@@ -72,7 +72,7 @@ The Worker verifies access tokens against Supabase Auth. Guests receive a signed
 - Projects use a private/pending default and require a trusted moderation approval before publication. The content origin must not share application/auth cookies, and the iframe must use sandbox without allow-same-origin, restrictive CSP (no network connections/forms/navigation), and no auth-token transfer. Neither a moderation service nor content delivery is implemented yet.
 - Real generation must validate prompt policy, enforce input lengths and generation limits, atomically reserve/start once, store the verified self-contained HTML at its attempt key, then complete/fail with a server-computed hash and size. Guests must retain a short-lived object until claim; storage cleanup must not remove claimed objects. Do not apply blanket expiration rules to all attempts. Add provider timeouts, rate limits, quota caps and stale-generation handling before enabling this endpoint.
 - The database ranks within bounded response pages, but computing global ranks still scans eligible projects. Benchmark on real data; cache public pages without viewer-specific liked state, and move expensive ranks/trending to cached aggregates if needed.
-- Do not switch the UI to this API yet. Map the existing mock method names and status fields in a production adapter; implement Supabase Google OAuth redirects, preserve guest token/draft across auth, separate demo from live data, fetch actual isolated content, and add paginated frontend requests. Current UI expects demo project kinds and local sign-in and needs integration changes.
+- Do not switch gameplay to this API yet. Map the existing mock method names and status fields in a production adapter; preserve the trusted guest token/draft across auth, fetch actual isolated content, and add paginated frontend requests. Google OAuth is integrated separately from the demo gameplay. Demo projects and votes cannot become real account data.
 - A production-ready account deletion workflow, moderation and report review, scheduled jobs and storage cleanup consumer, inference/R2 integration, Cloudflare deployment, guest abuse testing and live database/concurrency tests are still outstanding. Supabase Auth users can be deleted by authorized operators, but user-facing deletion remains disabled until snapshot and object cleanup handling are tested.
 
 ## Verification
@@ -84,7 +84,7 @@ Run `node --test backend/worker.test.mjs` with Node 20+ (no dependencies). This 
 
 Project ref: `nggmyngejzkusoevebdx`. The CLI and JavaScript SDK are installed as project dependencies, and `supabase/config.jsonc` declares only intended project settings for review (do not push yet). The public connection values are in `.env.example`; copy it to `.env.local` in your checkout, which Git ignores. Do not add actual secrets to version control. The local server serves only frontend assets, not env files, configuration, or backend source.
 
-The real SDK connection module is `src/supabase-client.js` and is deliberately not activated inside the current game. Execute:
+The real SDK connection module is `src/supabase-client.js` and now powers the real Google login UI when the browser bundle is built. Execute:
 
 ```sh
 npm ci
@@ -96,7 +96,7 @@ npm run supabase:test-schema
 npm run dev
 ```
 
-The initial SDK read-only probe received PGRST205 before the migrations. After deployment the Data API returned HTTP 200 with an empty `public.challenges` result, confirming the application key and table permissions. No temporary table or production data was created. The Auth health check also succeeded. The generated browser bundle exposes the public URL and publishable key only; build output is ignored and must be included in a future production frontend build. Google OAuth client methods are ready but provider configuration and real sign-in remain pending.
+The initial SDK read-only probe received PGRST205 before the migrations. After deployment the Data API returned HTTP 200 with an empty `public.challenges` result, confirming the application key and table permissions. No temporary table or production data was created. The Auth health check also succeeded. The generated browser bundle exposes the public URL and publishable key only; build output is ignored and must be included in a future production frontend build. The Google provider is enabled on the hosted project. The frontend uses PKCE, verifies the authenticated user with Auth, reads the public username from profiles, and observes session changes. Email and tokens are not rendered. Complete an actual browser sign-in before launch. The allowed redirect URL must match the exact app URL (including pathname); add the local test URL in Supabase Auth URL Configuration if it is not already allowed. For production deploy, build with the public env values and include index.html, favicon.svg, and src/ (including src/generated/supabase-client.js) as static assets. Never serve .env files, node_modules or backend source. This branch is not a live deployment. The app still uses local demo data for generation, projects, votes and rankings; actual project claiming and publishing are not connected.
 
 ### Owner login and migration approval
 

@@ -14,4 +14,4 @@ await build({
   bundle:true,format:'esm',platform:'browser',target:'es2022',minify:true,
   outfile:'src/generated/supabase-client.js'
 });
-console.log('Built the public browser client. The demo game still does not load it.');
+console.log('Built the public browser client for Google sign-in.');
