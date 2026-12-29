@@ -36,7 +36,7 @@ a mocked button test cannot establish actual Google/Supabase authorization.
    seed fake ranked projects. Verify OAuth, RLS, real authenticated votes, and
    concurrent guest claim/attempt integrity before public launch.
 2. After the Cloudflare eligibility gate (January 15, 2027), configure an
-   approved free, staging-only Cloudflare Worker and R2 bucket binding `HTML_BUCKET`.
+   approved free, staging-only Cloudflare Worker and D1 database binding `HTML_DB`. See [D1 staging setup](backend/d1/DEPLOY.md).
    Do not make a production Pages deployment; use separate HTTPS staging origins.
    Set public project URL / publishable key, server-only secret key,
    random `GUEST_SIGNING_SECRET` of at least 32 characters, trusted `API_RATE_LIMITER` binding, `DAILY_GENERATION_LIMIT=10` for initial
@@ -44,7 +44,7 @@ a mocked button test cannot establish actual Google/Supabase authorization.
    separate HTTPS `CONTENT_ORIGIN`. Set the Worker on two distinct origins
    (one API, one approved isolated-content origin); app, API, and content must
    not share cookies. Review free-tier limits and hard spending restrictions.
-   Do not enable R2 billing/paid Worker plan or add payment information without
+   Do not enable R2 or a paid Worker plan or add payment information without
    explicit approval. If the free tier cannot handle the API, benchmark and
    optimize rather than enable billing. Groq's server request is permitted
    only when a genuinely eligible, Free-plan account is configured.
@@ -61,13 +61,13 @@ a mocked button test cannot establish actual Google/Supabase authorization.
    accepts only a Worker-signed, prompt-bound, single-use attempt ticket.
    Client does not receive provider/server secret. Real generation must remain
    disabled until these checks pass.
-4. After the new staging migration and R2 bucket are validated, enable
+4. After the new staging migration and D1 database are validated, enable
    `MAINTENANCE_ENABLED=true`; configure Worker Cron `*/15 * * * *` for
    bounded maintenance and deletion retries, and `15 3 * * *` for daily
    reconciliation (UTC). The queue waits at least 30 minutes and checks active
    DB references before object deletion. Only successful deletion is acknowledged.
    Establish production allocation limits and abuse rules before public beta;
-   review R2 charges and stop conditions if near free quotas.
+   review D1 capacity and stop conditions if near free quotas.
 5. Provision a named moderator role for an approved operator, not all users.
    Moderator-only authenticated endpoints `GET /moderation/queue`,
    `GET /moderation/preview?projectId=...`, and
@@ -203,7 +203,7 @@ For optional browser smoke tests, install Playwright in your local development
 environment and set CHROMIUM_PATH if necessary, then run
 `node scripts/browser-smoke.mjs` (Groq) or
 `SMOKE_PROVIDER=huggingface node scripts/browser-smoke.mjs`. The tests use mocked external services;
-it is not proof of a hosted OAuth login, Groq inference, Hugging Face GPU execution, R2 storage,
+it is not proof of a hosted OAuth login, Groq inference, Hugging Face GPU execution, D1 storage,
 or Cloudflare deployment. These must be checked on the actual staging service.
 
 A local probe of the real Google widget on `http://localhost:5175` reached the

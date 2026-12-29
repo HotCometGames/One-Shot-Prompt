@@ -1,3 +1,4 @@
+import {withHtmlStorage} from './html-storage.mjs';
 import { enabled as hfReady, issueTicket, readTicket, authorizedProvider, verifyHtml, PREVIEW_CSP, dailyCap } from './inference.mjs';
 import {groqReady,groqLimits,eligibleGroqConfig,groqPrompt,executeGroq} from './groq.mjs';
 const generationReady=env=>hfReady(env)||groqReady(env);
@@ -358,6 +359,8 @@ async function handle(request,env) {
 // Bounded scheduled maintenance. Never invoke on the live database until the
 // staging migration and maintenance configuration have been explicitly approved.
 export async function runMaintenance(env,{reconcile=false,now=new Date()}={}){
+  if(env.HTML_DB!==undefined&&env.WORKER_MODE!=='api')return {enabled:false};
+  env=withHtmlStorage(env);
   if(env.MAINTENANCE_ENABLED!=='true'||!env.HTML_BUCKET)return {enabled:false};
   const db=service(env);
   await db.rpc('maintenance');
@@ -387,12 +390,26 @@ export async function runMaintenance(env,{reconcile=false,now=new Date()}={}){
 export default {
   async scheduled(event,env,ctx){ctx.waitUntil(runMaintenance(env,{reconcile:event.cron==='15 3 * * *'}));},
   async fetch(request,env) {
+    // New D1 deployments require explicit, distinct HTTPS host and role.
+    // Reject unintended workers.dev aliases or preview hosts BEFORE OPTIONS,
+    // authentication, service access or content routing.
+    if(env.HTML_DB!==undefined||env.WORKER_MODE!==undefined){
+      const url=new URL(request.url);
+      const valid=o=>typeof o==='string'&&/^https:\/\/[a-z0-9.-]+(?::\d+)?$/i.test(o);
+      if(!valid(env.API_ORIGIN)||!valid(env.CONTENT_ORIGIN)||env.API_ORIGIN===env.CONTENT_ORIGIN||!['api','content'].includes(env.WORKER_MODE))
+        return json({error:'Worker role or origin is not configured.'},503);
+      if(url.origin!==(env.WORKER_MODE==='api'?env.API_ORIGIN:env.CONTENT_ORIGIN))
+        return json({error:'Worker origin not allowed.'},403);
+      if(env.WORKER_MODE==='content'&&(request.method!=='GET'||!/^\/html\/[a-f0-9-]{32,36}$/i.test(url.pathname)))
+        return json({error:'Content not found.'},404);
+      if(env.WORKER_MODE==='api'&&(/^\/html(?:\/|$)/i.test(url.pathname)))return json({error:'Content not found.'},404);
+    }
     const origin=request.headers.get('Origin'), allowed=origin&&allowedOrigins(env).includes(origin);
     if(origin&&!allowed)return json({error:'Origin not allowed.'},403);
     const cors=allowed?{'Access-Control-Allow-Origin':origin,'Vary':'Origin','Access-Control-Allow-Methods':'GET, POST, OPTIONS','Access-Control-Allow-Headers':'Authorization, Content-Type, X-Guest-Token'}:{};
     if(request.method==='OPTIONS')return new Response(null,{status:204,headers:cors});
     let response;
-    try { response=await handle(request,env); }
+    try { response=await handle(request,withHtmlStorage(env)); }
     catch(error) { response=json({error:error instanceof HttpError?error.message:'Unexpected backend error.'},error instanceof HttpError?error.status:500); }
     const headers=new Headers(response.headers);for(const [k,v] of Object.entries(cors))headers.set(k,v);
     return new Response(response.body,{status:response.status,headers});
