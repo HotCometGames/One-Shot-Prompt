@@ -1,3 +1,4 @@
+import { enabled as generationReady, issueTicket, readTicket, authorizedProvider, verifyHtml, PREVIEW_CSP } from './inference.mjs';
 // Cloudflare Worker API boundary. No browser can invoke privileged RPCs directly.
 const encoder = new TextEncoder();
 const hex = data => Array.from(new Uint8Array(data), n => n.toString(16).padStart(2, '0')).join('');
@@ -83,18 +84,66 @@ async function limit(request,env,kind) {
   const result=await env.API_RATE_LIMITER.limit({key:kind+':'+ip});
   if(!result.success) bad(429,'Too many requests. Try again later.');
 }
-async function body(request) {
+async function body(request,maxBytes=8192) {
   if(!request.headers.get('Content-Type')?.startsWith('application/json')) bad(415,'JSON required.');
   const reader=request.body?.getReader(); if(!reader) bad(400,'Missing body.');
   const decoder=new TextDecoder(); let size=0,out='';
-  while(true){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>8192){await reader.cancel();bad(413,'Request too large.');}out+=decoder.decode(value,{stream:true});}
+  while(true){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>maxBytes){await reader.cancel();bad(413,'Request too large.');}out+=decoder.decode(value,{stream:true});}
   try { const parsed=JSON.parse(out+decoder.decode());if(!parsed||Array.isArray(parsed)||typeof parsed!=='object')throw Error();return parsed; }
   catch { bad(400,'Invalid JSON.'); }
 }
 async function handle(request,env) {
   const url=new URL(request.url), path=url.pathname.replace(/\/$/,'')||'/', method=request.method;
-  if(path==='/health'&&method==='GET') return json({ok:true,mode:'foundation',generationEnabled:false});
+  if(path==='/health'&&method==='GET') return json({ok:true,mode:generationReady(env)?'live':'foundation',generationEnabled:generationReady(env)});
   const db=service(env);
+  // Dedicated content origin returns approved, verified HTML only. No auth
+  // or profile endpoints are available there.
+  if(env.CONTENT_ORIGIN && url.origin===env.CONTENT_ORIGIN){
+    const m=/^\/html\/([a-f0-9-]{32,36})$/i.exec(path);
+    if(method!=='GET'||!m||!env.HTML_BUCKET)bad(404,'Content not found.');
+    const [p]=await db.rows('projects',{select:'html_storage_key,html_hash,html_size_bytes',slug:'eq.'+m[1],visibility:'eq.public',moderation_status:'eq.approved',limit:'1'});
+    if(!p)bad(404,'Content not found.');
+    const obj=await env.HTML_BUCKET.get(p.html_storage_key);
+    if(!obj||obj.size!==p.html_size_bytes)bad(404,'Content unavailable.');
+    const bytes=await obj.arrayBuffer();
+    if(await sha256(bytes)!==p.html_hash)bad(404,'Content unavailable.');
+    const parents=allowedOrigins(env).filter(x=>/^https:\/\/[a-z0-9.-]+(?::\d+)?$/i.test(x)).join(' ')||"'none'";
+    return new Response(bytes,{headers:{'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':PREVIEW_CSP+"; sandbox allow-scripts; frame-ancestors "+parents,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Permissions-Policy':'camera=(), microphone=(), geolocation=(), payment=()'}});
+  }
+  if((path==='/inference/start'||path==='/inference/finish')&&method==='POST'){
+    if(!generationReady(env)||!await authorizedProvider(request,env.INFERENCE_CALLBACK_SECRET))bad(403,'Provider authentication required.');
+    const data=await body(request,196608);
+    let ticket;try{ticket=await readTicket(data.ticket,env.GUEST_SIGNING_SECRET)}catch{bad(401,'Invalid or expired generation ticket.');}
+    const [attempt]=await db.rows('attempts',{select:'id,status,challenge_id,prompt_hash,result_hash,result_storage_key,result_size_bytes',id:'eq.'+uuid(ticket.attemptId),limit:'1'});
+    if(!attempt||attempt.prompt_hash!==ticket.promptHash)bad(403,'Generation ticket does not match attempt.');
+    if(path==='/inference/start'){
+      if(typeof data.prompt!=='string'||await sha256(data.prompt)!==ticket.promptHash)bad(400,'Prompt does not match ticket.');
+      const [challenge]=await db.rows('challenges',{select:'title,description,model_configs(model_name,model_revision,system_prompt_version,max_input_characters,max_output_tokens,max_html_bytes,max_generation_seconds)',id:'eq.'+attempt.challenge_id,limit:'1'});
+      if(!challenge?.model_configs)bad(503,'Daily model configuration unavailable.');
+      await db.rpc('start_generation',{p_attempt:attempt.id});
+      return json(challenge);
+    }
+    if(attempt.status==='completed'||attempt.status==='failed')return json({status:attempt.status});
+    if(attempt.status!=='generating')bad(409,'Attempt is not generating.');
+    if(!Number.isInteger(data.duration)||data.duration<0||data.duration>900||typeof data.success!=='boolean')bad(400,'Invalid completion.');
+    const args={p_attempt:attempt.id,p_success:false,p_duration:data.duration};
+    if(data.success){
+      const [c]=await db.rows('challenges',{select:'model_configs(max_html_bytes,max_generation_seconds)',id:'eq.'+attempt.challenge_id,limit:'1'});
+      let bytes;
+      try{if(data.duration>c.model_configs.max_generation_seconds)throw Error();bytes=verifyHtml(data.html,c.model_configs.max_html_bytes)}catch{
+        await db.rpc('finish_generation',args);bad(422,'Generation did not produce an eligible HTML result.');
+      }
+      const key='attempts/'+attempt.id+'.html',hash=await sha256(bytes);
+      const written=await env.HTML_BUCKET.put(key,bytes,{onlyIf:{etagDoesNotMatch:'*'},httpMetadata:{contentType:'text/html; charset=utf-8'}});
+      if(!written){
+        const existing=await env.HTML_BUCKET.get(key);
+        if(!existing||existing.size!==bytes.length||await sha256(await existing.arrayBuffer())!==hash)bad(409,'Conflicting result.');
+      }
+      Object.assign(args,{p_success:true,p_key:key,p_hash:hash,p_bytes:bytes.length});
+    }
+    const result=await db.rpc('finish_generation',args);
+    return json({status:result.status});
+  }
   const authorization=request.headers.get('Authorization');
   if(authorization&&!authorization.startsWith('Bearer ')) bad(401,'Invalid authorization.');
   const user=await db.user(authorization?.slice(7));
@@ -123,8 +172,28 @@ async function handle(request,env) {
     return json(safeAttempt(await db.rpc('get_attempt',{...args,p_challenge:uuid(url.searchParams.get('challengeId'))})));
   }
   if(method==='POST'&&path==='/generate') {
-    // Do not consume a shot until a real inference provider and isolated storage are configured.
-    bad(503,'Real AI generation is not connected yet.');
+    if(!generationReady(env))bad(503,'Real AI generation is not connected yet.');
+    await limit(request,env,'generation');
+    const data=await body(request),challengeId=uuid(data.challengeId),args=await identity();
+    const [challenge]=await db.rpc('current_challenge');
+    if(!challenge||challenge.id!==challengeId)bad(409,'This challenge is closed.');
+    if(typeof data.prompt!=='string'||!data.prompt.trim()||[...data.prompt].length>challenge.prompt_limit)bad(400,'Enter a valid prompt.');
+    const hash=await sha256(data.prompt);
+    const attempt=await db.rpc('reserve_attempt',{...args,p_challenge:challengeId,p_prompt_hash:hash,p_prompt_length:[...data.prompt].length});
+    return json({attempt:safeAttempt(attempt),ticket:await issueTicket(attempt.id,hash,env.GUEST_SIGNING_SECRET),spaceOrigin:env.HF_SPACE_ORIGIN},201);
+  }
+  if(method==='GET'&&path==='/attempt/preview'){
+    if(!env.HTML_BUCKET)bad(503,'Storage unavailable.');
+    const args=await identity(),challenge=uuid(url.searchParams.get('challengeId'));
+    const filter=args.p_user?{user_id:'eq.'+args.p_user}:{guest_session_id:'eq.'+args.p_guest,user_id:'is.null',expires_at:'gt.'+new Date().toISOString()};
+    const [a]=await db.rows('attempts',{select:'result_storage_key,result_hash,result_size_bytes',challenge_id:'eq.'+challenge,status:'eq.completed',...filter,limit:'1'});
+    if(!a)bad(404,'Preview unavailable.');
+    const obj=await env.HTML_BUCKET.get(a.result_storage_key);
+    if(!obj||obj.size!==a.result_size_bytes)bad(404,'Preview unavailable.');
+    const bytes=await obj.arrayBuffer();
+    if(await sha256(bytes)!==a.result_hash)bad(409,'Preview unavailable.');
+    return json({html:new TextDecoder().decode(bytes)});
+
   }
   if(method==='POST'&&path==='/claim') {
     requireUser();await limit(request,env,'write');
@@ -164,7 +233,7 @@ async function handle(request,env) {
     const slug=url.searchParams.get('id');
     if(!slug||!/^[-a-f0-9]{32,36}$/i.test(slug))bad(400,'Invalid project identifier.');
     const card=await db.rpc('get_public_project',{p_slug:slug,p_user:user});
-    if(!card)bad(404,'Project not found.');return json(card);
+    if(!card)bad(404,'Project not found.');return json({...card,content_url:env.CONTENT_ORIGIN?env.CONTENT_ORIGIN+'/html/'+card.slug:null});
   }
   if(method==='POST'&&path==='/vote') {
     requireUser();await limit(request,env,'write');
@@ -184,6 +253,39 @@ async function handle(request,env) {
     requireUser();await limit(request,env,'write');const data=await body(request);
     if(typeof data.username!=='string'||!/^([a-z0-9_]{3,32})$/i.test(data.username.trim()))bad(400,'Use 3–32 letters, digits or underscores.');
     return json(await db.rpc('update_profile',{p_user:user,p_username:data.username}));
+  }
+  if(path.startsWith('/moderation/')){
+    requireUser();
+    const [account]=await db.rows('account_controls',{select:'role,account_status',user_id:'eq.'+user,limit:'1'});
+    if(!account||account.account_status!=='active'||!['admin','moderator'].includes(account.role))bad(403,'Moderator access required.');
+    if(method==='GET'&&path==='/moderation/queue'){
+      const rows=await db.rows('projects',{select:'id,title,description,created_at,moderation_status',moderation_status:'eq.pending',order:'created_at.asc',limit:String(int(url.searchParams.get('limit'),20,50))});
+      return json(rows);
+    }
+    if(method==='GET'&&path==='/moderation/preview'){
+      if(!env.HTML_BUCKET)bad(503,'Storage unavailable.');
+      const [p]=await db.rows('projects',{select:'html_storage_key,html_hash,html_size_bytes',id:'eq.'+uuid(url.searchParams.get('projectId')),limit:'1'});
+      if(!p)bad(404,'Project unavailable.');
+      const obj=await env.HTML_BUCKET.get(p.html_storage_key);
+      if(!obj||obj.size!==p.html_size_bytes)bad(404,'Project unavailable.');
+      const bytes=await obj.arrayBuffer();
+      if(await sha256(bytes)!==p.html_hash)bad(409,'Project verification failed.');
+      return json({html:new TextDecoder().decode(bytes)});
+    }
+    if(method==='POST'&&path==='/moderation/decision'){
+      await limit(request,env,'write');
+      const data=await body(request),id=uuid(data.projectId);
+      if(!['approved','rejected'].includes(data.status))bad(400,'Choose an explicit moderation decision.');
+      if(data.status==='approved'){
+        if(!env.HTML_BUCKET||!env.CONTENT_ORIGIN)bad(503,'Content review is not configured.');
+        const [p]=await db.rows('projects',{select:'html_storage_key,html_hash,html_size_bytes',id:'eq.'+id,limit:'1'});
+        if(!p)bad(404,'Project unavailable.');
+        const obj=await env.HTML_BUCKET.get(p.html_storage_key);
+        if(!obj||obj.size!==p.html_size_bytes||await sha256(await obj.arrayBuffer())!==p.html_hash)bad(409,'Project verification failed.');
+      }
+      return json({updated:await db.rpc('moderate_project',{p_moderator:user,p_project:id,p_status:data.status})});
+    }
+    bad(404,'Unknown moderation endpoint.');
   }
   if(method==='POST'&&path==='/report') {
     requireUser();await limit(request,env,'write');const data=await body(request);

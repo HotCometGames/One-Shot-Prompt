@@ -74,6 +74,13 @@ export function createGameSupabase({ url, publishableKey, fetch, browser = typeo
       if(error)throw error;
       return data;
     },
+    async signInWithGoogleIdToken(token, nonce) {
+      if (!browser) throw new Error('Google sign-in must begin in a browser.');
+      if(typeof token!=='string'||!token||typeof nonce!=='string'||nonce.length<32)throw new Error('Invalid Google credential.');
+      const {data,error}=await client.auth.signInWithIdToken({provider:'google',token,nonce});
+      if(error)throw error;
+      return data;
+    },
     async signOut() {
       const {error}=await client.auth.signOut();
       if(error)throw error;

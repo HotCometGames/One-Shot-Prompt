@@ -1,0 +1,5 @@
+# Resolve and pin exact compatible versions during hardware validation.
+# ZeroGPU itself supplies a compatible PyTorch and spaces runtime.
+gradio>=5,<7
+transformers>=4.49,<5
+requests>=2.32,<3
