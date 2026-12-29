@@ -4,12 +4,18 @@ This phase is deliberately additive: the existing GitHub Pages UI, `src/services
 
 ## Contents
 
-- `supabase/migrations/202612280001_foundation.sql`: tables, indexes, foreign keys, profile bootstrap, deny-by-default RLS and explicit column grants.
-- `supabase/migrations/202612280002_operations.sql`: service-role-only transactions for attempts, claims, metadata, publishing, votes, deduplicated plays, snapshots, reports, deletion and maintenance.
-- `supabase/migrations/202612280003_read_api.sql`: paginated card and profile projections plus moderator-only approval RPC.
+- `supabase/migrations/20261229035840_foundation.sql`: tables, indexes, foreign keys, profile bootstrap, deny-by-default RLS and explicit column grants.
+- `supabase/migrations/20261229035907_operations.sql`: service-role-only transactions for attempts, claims, metadata, publishing, votes, deduplicated plays, snapshots, reports, deletion and maintenance.
+- `supabase/migrations/20261229035914_read_api.sql`: paginated card and profile projections plus moderator-only approval RPC.
 - `supabase/tests/foundation.sql`: rollback-only smoke test against a disposable Supabase instance.
 - `backend/worker.mjs`: Cloudflare Worker-style HTTP boundary (not deployed).
 - `backend/worker.test.mjs`: Node tests without external services.
+
+## Hosted deployment status
+
+The existing Supabase project `nggmyngejzkusoevebdx` was deployed after explicit approval on December 28, 2026 (America/New_York). All three migrations were applied verbatim through the Supabase connector; the repository filenames match the versions assigned by its migration history. All 15 public tables have RLS enabled, privileged RPCs and statistic writes are restricted, and the public Data API returned HTTP 200 with an empty `challenges` result. No production challenge, model configuration, project, or fake ranking was seeded.
+
+Security advisor: six informational no-policy notices are expected for server-only tables that deny browser roles. Performance advisor: four foreign-key indexes are candidates for a future approved optimization migration; new indexes are also reported as unused on the empty database.
 
 ## Configure Supabase (free project)
 
@@ -90,7 +96,7 @@ npm run supabase:test-schema
 npm run dev
 ```
 
-The SDK read-only probe reached Supabase and received PGRST205 for the absent/unavailable `public.challenges` table. The Auth health check succeeded. This verifies the project endpoint/key but not database schema completeness. The SDK will read a row once an appropriate publicly readable table is available; no temporary table or production data was created. The generated browser bundle exposes the public URL and publishable key only; build output is ignored and must be included in a future production frontend build. Google OAuth client methods are ready but provider configuration and real sign-in remain pending.
+The initial SDK read-only probe received PGRST205 before the migrations. After deployment the Data API returned HTTP 200 with an empty `public.challenges` result, confirming the application key and table permissions. No temporary table or production data was created. The Auth health check also succeeded. The generated browser bundle exposes the public URL and publishable key only; build output is ignored and must be included in a future production frontend build. Google OAuth client methods are ready but provider configuration and real sign-in remain pending.
 
 ### Owner login and migration approval
 
@@ -104,7 +110,7 @@ npx supabase db push --dry-run --remote
 npx supabase config diff
 ```
 
-Use the browser login prompts and do not paste any tokens or database passwords into chat. The CLI session is local to the terminal where you authenticate, not shared with ChatGPT's managed workspace. Review and approve the preview before executing any hosted write. If existing hosted tables are present, do not apply the foundation until the schema is compared; a remote baseline/pull must also be explicitly approved. No `db push`, `config push`, storage changes, or Edge Function deployments were performed. No Edge Functions are required for the current planned Worker stack.
+Use the browser login prompts and do not paste any tokens or database passwords into chat. The CLI session is local to the terminal where you authenticate, not shared with ChatGPT's managed workspace. Review and approve the preview before executing any hosted write. If existing hosted tables are present, do not apply the foundation until the schema is compared; a remote baseline/pull must also be explicitly approved. The initial three migrations were applied by the Supabase connector after approval, not by CLI `db push`. No `config push`, storage changes, or Edge Function deployments were performed. No Edge Functions are required for the current planned Worker stack.
 
 The requested `npx plugins add supabase-community/supabase-plugin --yes` command returned repository not found in the managed workspace. The fallback `codex mcp add` could not persist to its read-only global config. On a Codex installation you control, project-scoped read-only inspection can be configured with:
 
