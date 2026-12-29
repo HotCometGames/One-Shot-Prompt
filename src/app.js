@@ -21,10 +21,11 @@ function updateAccountButton(){
   accountButton.title=username?'@'+username:realAccount?'My account':'Sign in';
 }
 function setAccount(account,status='ready'){
+  if(account?.id!==realAccount?.id)state.review=null;
   const changed=JSON.stringify(realAccount)!==JSON.stringify(account)||authStatus!==status;
   realAccount=account;authStatus=status;updateAccountButton();
   // A token refresh must never reset the composer or erase unsaved metadata.
-  if(changed&&route().tab==='profile'&&!route().id&&state.challenge)void render();
+  if(changed&&['profile','moderation'].includes(route().tab)&&!route().id)void render();
 }
 async function initializeAuth(){
   const callback=new URL(location.href);
@@ -108,7 +109,7 @@ function openMenu(){
 applyPreferences();
 
 function toast(message){const t=document.querySelector('#toast');t.textContent=message;t.classList.add('visible');clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.classList.remove('visible'),3100)}
-function route(){const value=location.hash.slice(1)||'today';return value.startsWith('project/')?{tab:'explore',id:decodeURIComponent(value.slice(8))}:{tab:['today','explore','profile'].includes(value)?value:'today'}}
+function route(){const value=location.hash.slice(1)||'today';return value.startsWith('project/')?{tab:'explore',id:decodeURIComponent(value.slice(8))}:{tab:['today','explore','profile','moderation'].includes(value)?value:'today'}}
 function navigate(tab){location.hash=tab}
 function fmtDate(day){const date=new Date(day+'T00:00:00Z');return Number.isNaN(+date)?'':new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric',timeZone:'UTC'}).format(date)}
 function clockText(){const ms=Math.max(0,Date.parse(state.challenge?.deadline||0)-Date.now());return [Math.floor(ms/3600000),Math.floor(ms/60000)%60,Math.floor(ms/1000)%60].map(n=>String(n).padStart(2,'0')).join(':')}
@@ -187,6 +188,19 @@ async function profile(){
   const entries=[...p.drafts.map(q=>profileCabinet(q,true)),...p.projects.map(q=>profileCabinet(q,live&&q.visibility!=='public'))];
   return `<div class="arcade-page profile-page">${profileBanner()}<section class="player-card"><div class="player-identity">${avatar(p.user)}<div><h2>@${esc(p.user.handle)}</h2><p>${live?'Google account':'Local demo account'}</p></div>${realAuth&&!live?'<button class="button outline small" data-demo-signin>Google sign-in</button>':''}<button class="button outline small" ${live?'data-real-signout':'data-signout'}>Sign out</button></div><div class="player-scoreboard"><div><span>PROJECTS</span><strong>${live?p.totalProjects:p.projects.length}</strong></div><div><span>TOTAL LIKES</span><strong>${likes}</strong></div><div><span>BEST DAILY RANK</span><strong>${best===null?'—':'#'+best}</strong></div></div>${arcadeMascot('gemini','mascot-cheer player-card-agent')}</section><section class="arcade-section profile-collection"><div class="arcade-heading"><h2><span class="trophy" aria-hidden="true">★</span> YOUR PROJECTS</h2>${arcadeMascot('chatgpt','mascot-walk')}</div>${entries.length?`<div class="arcade-grid profile-cabinet-grid">${entries.join('')}</div>`:`<div class="profile-empty-collection">${arcadeMascot('claude','mascot-play')}<div><h3>No projects yet.</h3><p>Take today's shot to start your collection.</p></div><a class="button primary" href="#today">Start prompt ▸</a></div>`}</section><p class="arcade-demo">${live?'Live profile · Verified projects and private drafts.':'Demo profile · Your projects are saved in this browser.'}</p></div>`;
 }
+async function moderation(){
+  if(!live)return shell('Moderation unavailable','<p>The demo has no live moderation queue.</p>');
+  if(!state.session)return shell('Moderator sign-in','<p>Sign in using an authorized moderator account.</p><button class="button primary" data-demo-signin>Sign in with Google</button>');
+  try{
+    const queue=await api.moderationQueue();
+    const current=state.review;
+    if(current?.review&&!queue.some(p=>p.id===current.review.projectId))state.review=null;
+    const chosen=state.review;
+    const cards=queue.map(p=>'<article class="workbench"><h3>'+esc(p.title)+'</h3><p>'+esc(p.description)+'</p><button class="button outline" data-review-project="'+esc(p.id)+'">Open verified preview</button></article>').join('');
+    const preview=chosen?'<section class="workbench"><h2>Exact submission under review</h2><h3>'+esc(chosen.review.title)+'</h3><p>'+esc(chosen.review.description)+'</p><p>'+esc(chosen.review.tags.join(', '))+'</p><iframe class="preview" title="Moderator preview" sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe><p>Approval permits the owner to publish; it does not publish automatically.</p><button class="button primary" data-review-decision="approved">Approve reviewed version</button> <button class="button outline" data-review-decision="rejected">Reject reviewed version</button></section>':'';
+    return shell('Moderation queue','<p>Only pending submissions are shown. Review the title, description, tags, and isolated content before deciding.</p>'+preview+(cards||'<p>No projects awaiting review.</p>'));
+  }catch(err){state.review=null;return shell('Moderation unavailable','<p>'+esc(err.status===403?'This account is not an active moderator.':err.message)+'</p>');}
+}
 async function detail(id){const p=await api.getProject(id);state.detailProject=p;if(!p)return shell('Project not found', '<p>This project is unavailable.</p><a href="#explore">Back to Explore</a>');return `<div class="page detail-page"><a class="back-link" href="#explore">← Back to Explore</a><div class="detail-heading"><div><h1>${esc(p.title)}</h1><div class="byline">${avatar(p.author)} @${esc(p.author.handle)} · ${fmtDate(p.challengeDate||p.challengeId)}</div></div>${likeButton(p)}</div><p>${esc(p.description)}</p><div class="tags">${tagList(p.tags)}</div><div class="detail-preview"><iframe class="preview" title="Play ${esc(p.title)}" sandbox="allow-scripts" allowfullscreen></iframe><div class="detail-actions"><span class="muted">${p.plays} plays${live?'':' · Demo project'}</span><button class="button outline small" data-restart>↻ Restart</button><button class="button outline small" data-fullscreen>⛶ Fullscreen</button><button class="button primary small" data-share="${esc(id)}">Share ↗</button>${live?`<button class="button outline small" data-report="${esc(p.id)}">Report</button>`: ''}</div></div><div class="below-today"><span>Think you can do better?</span><a href="#today">Try today's challenge ↗</a></div></div>`}
 async function mountPreview(subject,publicProject=false){
   const iframe=app.querySelector('iframe');if(!iframe)return;
@@ -207,13 +221,14 @@ async function render(){
       [state.dailyProjects,state.allTimeProjects]=await Promise.all([state.challenge?api.listProjects({sort:'daily',challengeId:state.challenge.id}):[],api.listProjects({sort:'all-time'})]);
     }
     state.attempt=state.challenge?await api.getAttempt(state.challenge.id):null;
-    let html=r.id?await detail(r.id):r.tab==='explore'?explore():r.tab==='profile'?await profile():today();
+    let html=r.id?await detail(r.id):r.tab==='explore'?explore():r.tab==='profile'?await profile():r.tab==='moderation'?await moderation():today();
     if(myId!==state.renderId)return;
     app.innerHTML=html;
     document.body.classList.toggle('room-page',r.tab==='today'&&!r.id);document.body.classList.toggle('arcade-mode',(r.tab==='explore'||r.tab==='profile')&&!r.id);document.body.classList.toggle('community-page',r.tab==='explore'||r.tab==='profile');
     paintAgents(app);paintArcadeTitles(app);animateRoom(app);
     document.querySelectorAll('[data-nav]').forEach(a=>{const active=a.dataset.nav===r.tab;a.classList.toggle('active',active);active?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current')});updateAccountButton();
-    if(r.id&&state.detailProject)await mountPreview(state.detailProject,true);
+    if(r.tab==='moderation'&&state.review&&app.querySelector('iframe'))app.querySelector('iframe').srcdoc=state.review.preview;
+    else if(r.id&&state.detailProject)await mountPreview(state.detailProject,true);
     else if(r.tab==='today'&&state.started&&state.attempt?.status==='complete'&&!state.loading)await mountPreview(state.attempt);
   }catch(err){
     if(myId!==state.renderId)return;
@@ -263,6 +278,18 @@ document.addEventListener('click',async e=>{
   else if(b.dataset.sort){state.sort=b.dataset.sort;await render();app.querySelector('[data-sort="'+CSS.escape(state.sort)+'"]')?.focus({preventScroll:true})}
   else if(b.dataset.tag){state.tag=b.dataset.tag;await render();app.querySelector('[data-tag="'+CSS.escape(state.tag)+'"]')?.focus({preventScroll:true})}
   else if(b.dataset.more){if(b.dataset.more==='daily')state.showDaily=!state.showDaily;else state.showAll=!state.showAll;await render()}
+  else if(b.dataset.reviewProject){state.review=await api.moderationPreview(b.dataset.reviewProject);await render();}
+  else if(b.dataset.reviewDecision){
+    if(!state.review||!['approved','rejected'].includes(b.dataset.reviewDecision))return;
+    const title=state.review.review.title,status=b.dataset.reviewDecision;
+    openModal('<button class="close" data-close aria-label="Close">×</button><h2>Confirm '+esc(status)+'</h2><p>Decide on the currently reviewed version of '+esc(title)+'.</p><button class="button primary wide" data-confirm-review="'+esc(status)+'">Confirm decision</button><button class="text-button wide" data-close>Cancel</button>');
+  }
+  else if(b.dataset.confirmReview){
+    if(!state.review)return;
+    try{await api.moderationDecision(state.review.review.projectId,b.dataset.confirmReview,state.review.review);toast('Moderation decision saved.');state.review=null;}
+    catch(err){if(err.status!==409)throw err;toast('Submission changed. Reopen its preview before deciding.');state.review=null;}
+    closeModal();await render();
+  }
   else if(b.dataset.publishSaved){await api.publishSaved(b.dataset.publishSaved);toast('Project published.');await render();}
   else if(b.dataset.report){if(!state.session){signIn();return;}openModal('<button class="close" data-close aria-label="Close">×</button><h2>Report project</h2><label>Reason<textarea id="report-reason" maxlength="500"></textarea></label><button class="button primary wide" data-confirm-report="'+esc(b.dataset.report)+'">Submit report</button>');}
   else if(b.dataset.confirmReport){const reason=dc.querySelector('#report-reason')?.value.trim();if(!reason){toast('Enter a reason.');return;}await api.report(b.dataset.confirmReport,reason);closeModal();toast('Report submitted for review.');}

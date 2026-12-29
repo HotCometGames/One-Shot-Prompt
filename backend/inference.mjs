@@ -6,7 +6,8 @@ export const digest=async s=>hex(await crypto.subtle.digest('SHA-256',typeof s==
 const to64=bytes=>btoa(String.fromCharCode(...new Uint8Array(bytes))).replaceAll('+','-').replaceAll('/','_').replaceAll('=','');
 const from64=s=>Uint8Array.from(atob(s.replaceAll('-','+').replaceAll('_','/')+'='.repeat((4-s.length%4)%4)),x=>x.charCodeAt(0));
 const signed=async (value,secret)=>crypto.subtle.sign('HMAC',await crypto.subtle.importKey('raw',enc.encode(secret),{name:'HMAC',hash:'SHA-256'},false,['sign']),enc.encode('inference-v1:'+value));
-export const enabled=env=>env.GENERATION_ENABLED==='true' && !!env.HTML_BUCKET && !!env.API_RATE_LIMITER && !!env.SUPABASE_URL && !!(env.SUPABASE_SECRET_KEY||env.SUPABASE_SERVICE_ROLE_KEY) && !!(env.SUPABASE_PUBLISHABLE_KEY||env.SUPABASE_ANON_KEY) && typeof env.GUEST_SIGNING_SECRET==='string' && env.GUEST_SIGNING_SECRET.length>=32 && typeof env.INFERENCE_CALLBACK_SECRET==='string' && env.INFERENCE_CALLBACK_SECRET.length>=32 && /^https:\/\/[a-z0-9-]+\.hf\.space$/i.test(env.HF_SPACE_ORIGIN||'');
+export const dailyCap=env=>/^(?:[1-9][0-9]{0,2}|1000)$/.test(String(env.DAILY_GENERATION_LIMIT||''))?Number(env.DAILY_GENERATION_LIMIT):0;
+export const enabled=env=>dailyCap(env)>0&&env.GENERATION_ENABLED==='true' && !!env.HTML_BUCKET && !!env.API_RATE_LIMITER && !!env.SUPABASE_URL && !!(env.SUPABASE_SECRET_KEY||env.SUPABASE_SERVICE_ROLE_KEY) && !!(env.SUPABASE_PUBLISHABLE_KEY||env.SUPABASE_ANON_KEY) && typeof env.GUEST_SIGNING_SECRET==='string' && env.GUEST_SIGNING_SECRET.length>=32 && typeof env.INFERENCE_CALLBACK_SECRET==='string' && env.INFERENCE_CALLBACK_SECRET.length>=32 && /^https:\/\/[a-z0-9-]+\.hf\.space$/i.test(env.HF_SPACE_ORIGIN||'');
 export async function issueTicket(attemptId,promptHash,secret){
   const value=to64(enc.encode(JSON.stringify({attemptId,promptHash,expires:Date.now()+15*60*1000})));
   return value+'.'+to64(await signed(value,secret));

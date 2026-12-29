@@ -26,15 +26,18 @@ a mocked button test cannot establish actual Google/Supabase authorization.
 ## Staging infrastructure (explicit approval first)
 
 1. Use the existing free Supabase project only after a safe staging-test plan.
-   The three current migrations already exist; no new hosted migration was
-   applied. Create a real, pinned model configuration and scheduled challenge
+   The three foundation migrations already exist. The development-only
+   fourth migration `20261229070651_staging_quota_cleanup_and_review.sql`
+   must be reviewed and applied to an approved staging database before enabling
+   generation or moderation. No new hosted migration has been applied. Create a real, pinned model configuration and scheduled challenge
    after confirming the provider's model revision and tested limits. Do not
    seed fake ranked projects. Verify OAuth, RLS, real authenticated votes, and
    concurrent guest claim/attempt integrity before public launch.
 2. Configure a private Cloudflare Worker and R2 bucket binding `HTML_BUCKET`.
    Set public project URL / publishable key, server-only secret key,
    random `GUEST_SIGNING_SECRET` and `INFERENCE_CALLBACK_SECRET` of at least
-   32 characters, trusted `API_RATE_LIMITER` binding, `ALLOWED_ORIGINS` and
+   32 characters, trusted `API_RATE_LIMITER` binding, `DAILY_GENERATION_LIMIT=10` for initial
+   staging (hard database-backed cap, required), `ALLOWED_ORIGINS` and
    separate HTTPS `CONTENT_ORIGIN`. Set the Worker on two distinct origins
    (one API, one approved isolated-content origin); app, API, and content must
    not share cookies. Review free-tier limits and hard spending restrictions.
@@ -49,17 +52,23 @@ a mocked button test cannot establish actual Google/Supabase authorization.
    accepts only a Worker-signed, prompt-bound, single-use attempt ticket.
    Client does not receive provider/server secret. Real generation must remain
    disabled until these checks pass.
-4. Schedule trusted database maintenance, abandoned-attempt cleanup,
-   reconciliation, and resilient R2 deletion-queue consumption. Establish
-   daily allocation limits and abuse rules before opening a public beta;
+4. After the new staging migration and R2 bucket are validated, enable
+   `MAINTENANCE_ENABLED=true`; configure Worker Cron `*/15 * * * *` for
+   bounded maintenance and deletion retries, and `15 3 * * *` for daily
+   reconciliation (UTC). The queue waits at least 30 minutes and checks active
+   DB references before object deletion. Only successful deletion is acknowledged.
+   Establish production allocation limits and abuse rules before public beta;
    review R2 charges and stop conditions if near free quotas.
 5. Provision a named moderator role for an approved operator, not all users.
    Moderator-only authenticated endpoints `GET /moderation/queue`,
    `GET /moderation/preview?projectId=...`, and
    `POST /moderation/decision` with a project ID and approved/rejected
-   decision require a verified active moderator/admin. Review HTML in a
-   sandboxed preview, never directly in the application DOM. Operator
-   moderation UI and a documented review policy still need to be completed.
+   decision require a verified active moderator/admin. The restricted arcade
+   console `/#moderation` loads the review queue, presents a sandboxed HTML
+   preview, and requires explicit approve/reject confirmation. Approval must
+   match the exact reviewed title, description, tags and verified content hash.
+   An owner edit invalidates a stale decision. A documented moderation policy
+   and an approved operator assignment remain required before public launch.
    Owners publish only after moderation; pending/rejected projects remain
    private. Ordinary players cannot approve themselves.
 6. For a staging-only frontend set `mode:'live'`, exact Worker `apiUrl` and
@@ -90,3 +99,8 @@ environment and set CHROMIUM_PATH if necessary, then run
 `node scripts/browser-smoke.mjs`. The test uses mocked external services;
 it is not proof of a hosted OAuth login, Hugging Face GPU execution, R2 storage,
 or Cloudflare deployment. These must be checked on the actual staging service.
+
+A local probe of the real Google widget on `http://localhost:5175` reached the
+sign-in modal but the environment could not load Google’s SDK
+(`ERR_EMPTY_RESPONSE`) even after the owner authorized that origin. No real
+login was attempted; repeat only on genuine HTTPS staging when available.

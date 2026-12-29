@@ -43,7 +43,7 @@ try{
 
     const livePage=await browser.newPage({viewport:{width:1280,height:800}}), liveErrors=[];
     livePage.on('pageerror',e=>liveErrors.push(e.message));
-    let complete=false,claimed=false,liked=false,meta=false;
+    let complete=false,claimed=false,liked=false,meta=false,reviewed=false;
     const cid='99999999-1234-1234-1234-123456789abc', pid='87654321-1234-1234-1234-123456789abc';
     const fakeCard={id:pid,slug:'a'.repeat(32),challenge_id:cid,title:'Test published game',description:'Test description',username:'testplayer',tags:[],likes:liked?1:0,plays:1,liked:false,published_at:'2026-12-29T00:00:00Z',content_url:'https://content.example/html/'+'a'.repeat(32)};
     await livePage.route('**/src/game-config.js',route=>route.fulfill({contentType:'text/javascript',body:"export const GAME_CONFIG={mode:'live',apiUrl:'https://api.example',contentOrigin:'https://content.example',googleClientId:'123456-example.apps.googleusercontent.com'};"}));
@@ -72,6 +72,9 @@ try{
         case '/vote':liked=data.liked;out={liked};break;
         case '/play':out={counted:true};break;
         case '/profile':out={user:{id:'test-user',username:'testplayer'},projects:[],drafts:[],total_likes:0,total_projects:0};break;
+        case '/moderation/queue':out=reviewed?[]:[{id:pid,title:'Pending test submission',description:'Review me'}];break;
+        case '/moderation/preview':out={html:'<html><body>Moderation preview</body></html>',review:{projectId:pid,title:'Pending test submission',description:'Review me',htmlHash:'c'.repeat(64),tags:[]}};break;
+        case '/moderation/decision':assert.equal(data.status,'approved');assert.equal(data.review.title,'Pending test submission');reviewed=true;out={updated:true};break;
         default:throw Error(u.pathname);
       }
       return route.fulfill({json:out,headers:cors});
@@ -100,7 +103,16 @@ try{
     await livePage.getByRole('button',{name:'Like Test published game'}).first().click();
     await livePage.getByRole("button",{name:"Unlike Test published game"}).first().waitFor();
     assert.ok(liked);
+    await livePage.evaluate(()=>{location.hash='moderation';});
+    await livePage.getByRole('button',{name:'Open verified preview'}).click();
+    await livePage.getByText('Exact submission under review').waitFor();
+    assert.equal(await livePage.locator('iframe.preview').getAttribute('sandbox'),'allow-scripts');
+    assert.match(await livePage.locator('iframe.preview').getAttribute('srcdoc'),/connect-src 'none'/);
+    await livePage.getByRole('button',{name:'Approve reviewed version'}).click();
+    await livePage.getByRole('button',{name:'Confirm decision'}).click();
+    await livePage.getByText('No projects awaiting review.').waitFor();
+    assert.ok(reviewed);
     assert.equal(liveErrors.length,0,liveErrors.join('\n'));
-    console.log('PASS desktop live-mode browser generation, claim, moderation and voting with mocked external services');
+    console.log('PASS desktop live-mode browser generation, claim, moderation and voting with mocked external services including manual moderator review');
   }finally{await browser.close();}
 }finally{server.kill();}

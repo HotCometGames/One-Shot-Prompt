@@ -91,6 +91,9 @@ export function createLiveService({apiUrl,contentOrigin,auth,storage=globalThis.
       if(project.moderationStatus!=='approved')return project;
       return call('/project/publish',{method:'POST',data:{projectId:project.id}});
     },
+    async moderationQueue(){return call('/moderation/queue');},
+    async moderationPreview(projectId){const out=await call(query('/moderation/preview',{projectId}));return {review:out.review,preview:isolatedPreview(out.html)};},
+    async moderationDecision(projectId,status,review){return call('/moderation/decision',{method:'POST',data:{projectId,status,review}});},
     async publishSaved(projectId){return call('/project/publish',{method:'POST',data:{projectId}});},
     async report(id,reason){return call('/report',{method:'POST',data:{projectId:id,reason}});},
     async listProjects({sort='trending',tag=null,challengeId=null}={}){return (await call(query('/projects',{sort,tag,challengeId,limit:50}))).map(mapProject);},

@@ -15,7 +15,7 @@ test('signed generation tickets are bound to the prompt and resistant to tamperi
 test('one-shot reservation, provider authentication, one start, verified immutable storage, and preview',async()=>{
   const prompt='Make a tiny game',html='<html><body>test</body></html>';
   let attempt=null,stored=null,starts=0;
-  const env={GENERATION_ENABLED:'true',HF_SPACE_ORIGIN:'https://game.hf.space',ALLOWED_ORIGINS:'https://game.example',CONTENT_ORIGIN:'https://content.example',SUPABASE_URL:'https://db.example',SUPABASE_PUBLISHABLE_KEY:'public',SUPABASE_SECRET_KEY:'secret',GUEST_SIGNING_SECRET:secret,INFERENCE_CALLBACK_SECRET:callbackSecret,API_RATE_LIMITER:{limit:async()=>({success:true})},HTML_BUCKET:{
+  const env={GENERATION_ENABLED:'true',DAILY_GENERATION_LIMIT:'10',HF_SPACE_ORIGIN:'https://game.hf.space',ALLOWED_ORIGINS:'https://game.example',CONTENT_ORIGIN:'https://content.example',SUPABASE_URL:'https://db.example',SUPABASE_PUBLISHABLE_KEY:'public',SUPABASE_SECRET_KEY:'secret',GUEST_SIGNING_SECRET:secret,INFERENCE_CALLBACK_SECRET:callbackSecret,API_RATE_LIMITER:{limit:async()=>({success:true})},HTML_BUCKET:{
     async put(key,bytes,options){assert.equal(options.onlyIf.etagDoesNotMatch,'*');if(stored)return null;stored={key,bytes};return {};},
     async get(key){if(stored?.key!==key)return null;return {size:stored.bytes.length,arrayBuffer:async()=>stored.bytes.buffer};}
   }};
@@ -27,7 +27,7 @@ test('one-shot reservation, provider authentication, one start, verified immutab
     switch(u.pathname){
       case '/auth/v1/user':return response({id:user});
       case '/rest/v1/rpc/current_challenge':return response([{id:cid,prompt_limit:1500}]);
-      case '/rest/v1/rpc/reserve_attempt':attempt={id,challenge_id:cid,user_id:user,status:'reserved',prompt_hash:data.p_prompt_hash};return response(attempt);
+      case '/rest/v1/rpc/reserve_attempt_with_quota':assert.equal(data.p_daily_cap,10);attempt={id,challenge_id:cid,user_id:user,status:'reserved',prompt_hash:data.p_prompt_hash};return response(attempt);
       case '/rest/v1/attempts':return response([attempt]);
       case '/rest/v1/challenges':return response([{title:'Test',description:'Build',model_configs:{max_generation_seconds:80,max_html_bytes:32768,model_name:'test',model_revision:'abc',system_prompt_version:'html-v1',max_output_tokens:1200}}]);
       case '/rest/v1/rpc/start_generation':

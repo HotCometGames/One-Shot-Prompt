@@ -1,4 +1,4 @@
-import { enabled as generationReady, issueTicket, readTicket, authorizedProvider, verifyHtml, PREVIEW_CSP } from './inference.mjs';
+import { enabled as generationReady, issueTicket, readTicket, authorizedProvider, verifyHtml, PREVIEW_CSP, dailyCap } from './inference.mjs';
 // Cloudflare Worker API boundary. No browser can invoke privileged RPCs directly.
 const encoder = new TextEncoder();
 const hex = data => Array.from(new Uint8Array(data), n => n.toString(16).padStart(2, '0')).join('');
@@ -32,6 +32,8 @@ function service(env) {
       if(code==='23505') bad(409,'This operation already exists or the username is taken.');
       if(code==='42501') bad(403,'Not authorized.');
       if(code==='22023'||code==='23514'||code==='22P02') bad(400,'Invalid input.');
+      if(code==='PT429')bad(429,'The daily generation capacity is reached. Try again tomorrow.');
+      if(code==='PT409')bad(409,'The submission changed since review. Reopen it before deciding.');
       if(code==='P0001') bad(409,'Operation is unavailable in its current state.');
       bad(502,'Database operation failed.');
     }
@@ -40,6 +42,7 @@ function service(env) {
   return {
     rpc:(name,args={})=>call('/rest/v1/rpc/'+name,{method:'POST',body:JSON.stringify(args)}),
     rows:(table,query)=>call('/rest/v1/'+table+'?'+new URLSearchParams(query)),
+    removeRows:(table,query)=>call('/rest/v1/'+table+'?'+new URLSearchParams(query),{method:'DELETE'}),
     async user(token) {
       if(!token) return null;
       const res=await fetch(root+'/auth/v1/user',{headers:{apikey:publicKey,Authorization:'Bearer '+token}});
@@ -179,7 +182,7 @@ async function handle(request,env) {
     if(!challenge||challenge.id!==challengeId)bad(409,'This challenge is closed.');
     if(typeof data.prompt!=='string'||!data.prompt.trim()||[...data.prompt].length>challenge.prompt_limit)bad(400,'Enter a valid prompt.');
     const hash=await sha256(data.prompt);
-    const attempt=await db.rpc('reserve_attempt',{...args,p_challenge:challengeId,p_prompt_hash:hash,p_prompt_length:[...data.prompt].length});
+    const attempt=await db.rpc('reserve_attempt_with_quota',{...args,p_challenge:challengeId,p_prompt_hash:hash,p_prompt_length:[...data.prompt].length,p_daily_cap:dailyCap(env)});
     return json({attempt:safeAttempt(attempt),ticket:await issueTicket(attempt.id,hash,env.GUEST_SIGNING_SECRET),spaceOrigin:env.HF_SPACE_ORIGIN},201);
   }
   if(method==='GET'&&path==='/attempt/preview'){
@@ -264,18 +267,21 @@ async function handle(request,env) {
     }
     if(method==='GET'&&path==='/moderation/preview'){
       if(!env.HTML_BUCKET)bad(503,'Storage unavailable.');
-      const [p]=await db.rows('projects',{select:'html_storage_key,html_hash,html_size_bytes',id:'eq.'+uuid(url.searchParams.get('projectId')),limit:'1'});
+      const [p]=await db.rows('projects',{select:'id,title,description,html_storage_key,html_hash,html_size_bytes',id:'eq.'+uuid(url.searchParams.get('projectId')),limit:'1'});
       if(!p)bad(404,'Project unavailable.');
       const obj=await env.HTML_BUCKET.get(p.html_storage_key);
       if(!obj||obj.size!==p.html_size_bytes)bad(404,'Project unavailable.');
       const bytes=await obj.arrayBuffer();
       if(await sha256(bytes)!==p.html_hash)bad(409,'Project verification failed.');
-      return json({html:new TextDecoder().decode(bytes)});
+      const tags=await db.rows('project_tags',{select:'tag',project_id:'eq.'+p.id,order:'tag.asc'});
+      return json({html:new TextDecoder().decode(bytes),review:{projectId:p.id,title:p.title,description:p.description,htmlHash:p.html_hash,tags:tags.map(t=>t.tag)}});
     }
     if(method==='POST'&&path==='/moderation/decision'){
       await limit(request,env,'write');
       const data=await body(request),id=uuid(data.projectId);
       if(!['approved','rejected'].includes(data.status))bad(400,'Choose an explicit moderation decision.');
+      const review=data.review;
+      if(!review||review.projectId!==id||typeof review.title!=='string'||typeof review.description!=='string'||typeof review.htmlHash!=='string'||! /^[a-f0-9]{64}$/.test(review.htmlHash)||!Array.isArray(review.tags)||review.tags.length>5||review.tags.some(t=>typeof t!=='string'))bad(400,'Open the project preview before deciding.');
       if(data.status==='approved'){
         if(!env.HTML_BUCKET||!env.CONTENT_ORIGIN)bad(503,'Content review is not configured.');
         const [p]=await db.rows('projects',{select:'html_storage_key,html_hash,html_size_bytes',id:'eq.'+id,limit:'1'});
@@ -283,7 +289,7 @@ async function handle(request,env) {
         const obj=await env.HTML_BUCKET.get(p.html_storage_key);
         if(!obj||obj.size!==p.html_size_bytes||await sha256(await obj.arrayBuffer())!==p.html_hash)bad(409,'Project verification failed.');
       }
-      return json({updated:await db.rpc('moderate_project',{p_moderator:user,p_project:id,p_status:data.status})});
+      return json({updated:await db.rpc('moderate_project_checked',{p_moderator:user,p_project:id,p_status:data.status,p_snapshot:review})});
     }
     bad(404,'Unknown moderation endpoint.');
   }
@@ -302,7 +308,37 @@ async function handle(request,env) {
   }
   bad(404,'Unknown endpoint.');
 }
+// Bounded scheduled maintenance. Never invoke on the live database until the
+// staging migration and maintenance configuration have been explicitly approved.
+export async function runMaintenance(env,{reconcile=false,now=new Date()}={}){
+  if(env.MAINTENANCE_ENABLED!=='true'||!env.HTML_BUCKET)return {enabled:false};
+  const db=service(env);
+  await db.rpc('maintenance');
+  if(reconcile)await db.rpc('reconcile_likes');
+  const cutoff=new Date(now.getTime()-30*60*1000).toISOString();
+  const queued=await db.rows('storage_deletions',{select:'storage_key,queued_at',queued_at:'lte.'+cutoff,order:'queued_at.asc',limit:'25'});
+  let deleted=0,retained=0,failed=0;
+  for(const row of queued){
+    const key=row.storage_key;
+    if(!/^attempts\/[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\.html$/i.test(key)||!Number.isFinite(Date.parse(row.queued_at))){retained++;continue;}
+    try{
+      // Check both durable references, not just the queue entry. A live result
+      // is never deleted, even if a malformed or stale queue entry exists.
+      const [attempts,projects,active]=await Promise.all([
+        db.rows('attempts',{select:'id',result_storage_key:'eq.'+key,limit:'1'}),
+        db.rows('projects',{select:'id',html_storage_key:'eq.'+key,limit:'1'}),
+        db.rows('attempts',{select:'id',id:'eq.'+key.slice(9,-5),status:'in.(reserved,generating,completed)',limit:'1'})
+      ]);
+      if(attempts.length||projects.length||active.length){retained++;continue;}
+      await env.HTML_BUCKET.delete(key);
+      await db.removeRows('storage_deletions',{storage_key:'eq.'+key,queued_at:'eq.'+row.queued_at});
+      deleted++;
+    }catch{failed++;} // Retain queue entry so idempotent deletion retries next run.
+  }
+  return {enabled:true,deleted,retained,failed};
+}
 export default {
+  async scheduled(event,env,ctx){ctx.waitUntil(runMaintenance(env,{reconcile:event.cron==='15 3 * * *'}));},
   async fetch(request,env) {
     const origin=request.headers.get('Origin'), allowed=origin&&allowedOrigins(env).includes(origin);
     if(origin&&!allowed)return json({error:'Origin not allowed.'},403);

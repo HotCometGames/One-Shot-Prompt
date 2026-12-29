@@ -36,5 +36,5 @@ export function observeVerifiedAccount(client, onChange, onError, schedule = fn 
 
 // A callback can only return to a route in this app, never to an external URL.
 export function safeReturnHash(value) {
-  return /^#(?:today|explore|profile)$/.test(value||'') ? value : '#profile';
+  return /^#(?:today|explore|profile|moderation)$/.test(value||'') ? value : '#profile';
 }
