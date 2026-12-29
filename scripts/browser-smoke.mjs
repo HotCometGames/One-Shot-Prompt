@@ -43,7 +43,8 @@ try{
 
     const livePage=await browser.newPage({viewport:{width:1280,height:800}}), liveErrors=[];
     livePage.on('pageerror',e=>liveErrors.push(e.message));
-    let complete=false,claimed=false,liked=false,meta=false,reviewed=false;
+    let complete=false,claimed=false,liked=false,meta=false,reviewed=false,hfCalled=false;
+    const provider=process.env.SMOKE_PROVIDER==='huggingface'?'huggingface':'groq';
     const cid='99999999-1234-1234-1234-123456789abc', pid='87654321-1234-1234-1234-123456789abc';
     const fakeCard={id:pid,slug:'a'.repeat(32),challenge_id:cid,title:'Test published game',description:'Test description',username:'testplayer',tags:[],likes:liked?1:0,plays:1,liked:false,published_at:'2026-12-29T00:00:00Z',content_url:'https://content.example/html/'+'a'.repeat(32)};
     await livePage.route('**/src/game-config.js',route=>route.fulfill({contentType:'text/javascript',body:"export const GAME_CONFIG={mode:'live',apiUrl:'https://api.example',contentOrigin:'https://content.example',googleClientId:'123456-example.apps.googleusercontent.com'};"}));
@@ -58,10 +59,10 @@ try{
       let out;
       switch(u.pathname){
         case '/health':out={generationEnabled:true};break;
-        case '/challenge':out={id:cid,number:1,title:'Live challenge',description:'Build something',promptLimit:1500,startsAt:'2026-12-29T00:00:00Z',endsAt:'2099-12-30T00:00:00Z'};break;
+        case '/challenge':out={id:cid,number:1,title:'Live challenge',description:'Build something',promptLimit:1500,provider,model:provider==='groq'?'openai/gpt-oss-120b':'Qwen/test',generationEnabled:true,startsAt:'2026-12-29T00:00:00Z',endsAt:'2099-12-30T00:00:00Z'};break;
         case '/projects':out=[{...fakeCard,liked,likes:liked?1:0}];break;
         case '/guest':out={token:'guest-token',expiresAt:'2099-12-30T00:00:00Z'};break;
-        case '/generate':out={ticket:'ticket',spaceOrigin:'https://test.hf.space'};break;
+        case '/generate':if(provider==='groq'){complete=true;out={provider,attempt:{id:cid,challengeId:cid,status:'completed'}};}else out={provider,ticket:'ticket',spaceOrigin:'https://test.hf.space'};break;
         case '/attempt':out=complete?{id:cid,challengeId:cid,status:'completed',claimed,title:meta?'My game':'',description:meta?'My description':'',tags:[]}:null;break;
         case '/attempt/preview':out={html:'<html><body>Verified test output</body></html>'};break;
         case '/draft':meta=true;out={id:cid,challengeId:cid,status:'completed',claimed,title:data.title,description:data.description,tags:[]};break;
@@ -81,7 +82,7 @@ try{
     });
     await livePage.route('https://test.hf.space/**',route=>{
       if(route.request().method()==='OPTIONS')return route.fulfill({status:204,headers:cors});
-      if(route.request().method()==='POST')return route.fulfill({json:{event_id:'evt'},headers:cors});
+      hfCalled=true;if(route.request().method()==='POST')return route.fulfill({json:{event_id:'evt'},headers:cors});
       complete=true;return route.fulfill({body:'event: complete\ndata: ["completed"]\n\n',contentType:'text/event-stream',headers:cors});
     });
     await livePage.route('https://content.example/**',route=>route.fulfill({body:'<html><body>Published test content</body></html>',contentType:'text/html'}));
@@ -112,7 +113,8 @@ try{
     await livePage.getByRole('button',{name:'Confirm decision'}).click();
     await livePage.getByText('No projects awaiting review.').waitFor();
     assert.ok(reviewed);
+    assert.equal(hfCalled,provider==='huggingface');
     assert.equal(liveErrors.length,0,liveErrors.join('\n'));
-    console.log('PASS desktop live-mode browser generation, claim, moderation and voting with mocked external services including manual moderator review');
+    console.log('PASS desktop live-mode '+provider+' generation, claim, moderation and voting with mocked external services including manual moderator review');
   }finally{await browser.close();}
 }finally{server.kill();}

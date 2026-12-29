@@ -71,8 +71,10 @@ export function createLiveService({apiUrl,contentOrigin,auth,storage=globalThis.
     async recoverAttempt(id){return this.getAttempt(id);},
     async generate({challengeId,prompt}){
       await ensureIdentity();
-      const {ticket,spaceOrigin}=await call('/generate',{method:'POST',data:{challengeId,prompt}});
-      let problem;try{await inference({ticket,spaceOrigin,prompt,fetcher})}catch(err){problem=err;}
+      const generation=await call('/generate',{method:'POST',data:{challengeId,prompt}});
+      let problem;
+      if(generation.provider==='huggingface'){try{await inference({ticket:generation.ticket,spaceOrigin:generation.spaceOrigin,prompt,fetcher})}catch(err){problem=err;}}
+      else if(generation.provider!=='groq')throw Error('Unknown generation provider. No fallback was attempted.');
       const attempt=await this.getAttempt(challengeId);
       if(attempt?.status==='complete')return attempt;
       if(problem)throw problem;

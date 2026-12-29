@@ -1,0 +1,101 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {groqReady,groqLimits,groqPrompt,eligibleGroqConfig,executeGroq} from './groq.mjs';
+import worker from './worker.mjs';
+import {digest} from './inference.mjs';
+const id='12345678-1234-1234-1234-123456789abc',user='87654321-1234-1234-1234-123456789abc',cid='99999999-1234-1234-1234-123456789abc';
+const html='<html><body>Test</body></html>',secret='not-a-real-key-only-for-local-tests';
+const config={provider:'groq',model_name:'openai/gpt-oss-120b',model_revision:'provider-managed',system_prompt_version:'html-v1',max_input_characters:1500,max_output_tokens:2000,max_html_bytes:32768,max_generation_seconds:30};
+const env={GENERATION_ENABLED:'true',DAILY_GENERATION_LIMIT:'10',GROQ_ENABLED:'true',GROQ_FREE_PLAN_CONFIRMED:'true',GROQ_API_KEY:secret,GROQ_DAILY_REQUEST_LIMIT:'10',GROQ_DAILY_TOKEN_LIMIT:'40000',GROQ_WINDOW_REQUEST_LIMIT:'4',GROQ_WINDOW_TOKEN_LIMIT:'6500',ALLOWED_ORIGINS:'https://game.example',CONTENT_ORIGIN:'https://content.example',SUPABASE_URL:'https://db.example',SUPABASE_PUBLISHABLE_KEY:'public',SUPABASE_SECRET_KEY:'server',GUEST_SIGNING_SECRET:'g'.repeat(48),API_RATE_LIMITER:{limit:async()=>({success:true})},HTML_BUCKET:{},HF_SPACE_ORIGIN:'https://game.hf.space',HF_MODEL_NAME:'hf-test',HF_MODEL_REVISION:'a'.repeat(40),INFERENCE_CALLBACK_SECRET:'c'.repeat(48)};
+const json=v=>new Response(JSON.stringify(v),{headers:{'Content-Type':'application/json'}});
+const good={model:config.model_name,choices:[{finish_reason:'stop',message:{content:html}}],usage:{prompt_tokens:300,completion_tokens:500,total_tokens:800,completion_tokens_details:{reasoning_tokens:250}}};
+const challenge={title:'Build a tiny game',description:'Make it interactive'};
+const prepared=groqPrompt(challenge,'hello',config,groqLimits(env));
+test('Groq Free gate hard limits, stable production model, and conservative input plus reasoning budget',()=>{
+  assert.ok(groqReady(env));assert.equal(groqReady({...env,GROQ_FREE_PLAN_CONFIRMED:'false'}),false);
+  assert.equal(groqReady({...env,GROQ_DAILY_REQUEST_LIMIT:'41'}),false);
+  assert.equal(groqReady({...env,GROQ_DAILY_TOKEN_LIMIT:'160001'}),false);
+  assert.equal(groqReady({...env,GROQ_WINDOW_TOKEN_LIMIT:'7001'}),false);
+  assert.equal(groqReady({...env,GROQ_WINDOW_REQUEST_LIMIT:'7'}),false);
+  assert.equal(groqReady({...env,DAILY_GENERATION_LIMIT:'41'}),false);
+  assert.equal(eligibleGroqConfig({...config,model_name:'preview-model'}),false);
+  assert.equal(eligibleGroqConfig({...config,model_name:'openai/gpt-oss-20b'}),true);
+  assert.ok(prepared.promptBound>=1024);assert.equal(prepared.completionBound,2000);
+  assert.throws(()=>groqPrompt(challenge,'𐀀'.repeat(1500),config,groqLimits(env)),/token budget/);
+});
+test('server adapter uses only pinned endpoint and one request, validates model/usage and reasoning tokens',async()=>{
+  let calls=0;
+  const clock=()=>Date.parse('2026-12-29T10:00:00Z'),dispatchBefore='2026-12-29T10:00:15Z';
+  const run=async value=>executeGroq({env,config,prepared,dispatchBefore,clock,fetcher:async(url,opts)=>{
+    calls++;assert.equal(url,'https://api.groq.com/openai/v1/chat/completions');
+    assert.equal(opts.redirect,'error');assert.equal(opts.headers.Authorization,'Bearer '+secret);
+    const body=JSON.parse(opts.body);
+    assert.equal(body.model,config.model_name);assert.equal(body.max_completion_tokens,2000);
+    assert.equal(body.reasoning_effort,'low');assert.equal(body.include_reasoning,false);
+    assert.equal(body.stream,false);assert.equal(body.tools,undefined);
+    assert.equal(body.messages[1].content.includes('hello'),true);assert.equal(opts.body.includes(secret),false);
+    return value;
+  }});
+  assert.equal((await run(json(good))).outcome,'success');
+  assert.equal((await run(json({...good,model:'openai/gpt-oss-20b'}))).outcome,'anomaly');
+  assert.equal((await run(json({...good,usage:{...good.usage,completion_tokens_details:{reasoning_tokens:501}}}))).outcome,'anomaly');
+  assert.equal((await run(json({...good,usage:{prompt_tokens:300,completion_tokens:2001,total_tokens:2301}}))).outcome,'anomaly');
+  assert.equal((await run(json({...good,choices:[{finish_reason:'length',message:{content:'partial'}}]}))).outcome,'failed');
+  assert.equal((await run(new Response('rate limit',{status:429}))).reason,'rate-limit');
+  assert.equal(calls,6);
+  const stale=await executeGroq({env,config,prepared,dispatchBefore:'2026-12-29T09:59:55Z',clock,fetcher:async()=>assert.fail('stale ticket dispatched')});
+  assert.equal(stale.reason,'stale');
+});
+test('Worker server-side Groq success, duplicate shot rejection and no browser-side provider credentials',async()=>{
+  const original=globalThis.fetch;let attempt=null,groqCalls=0,stored=false,usageSettled=false;
+  const bound={...env,HTML_BUCKET:{async put(key,bytes){assert.equal(key,'attempts/'+id+'.html');assert.equal(new TextDecoder().decode(bytes),html);stored=true;return {};}}};
+  const req=()=>new Request('https://api.example/generate',{method:'POST',headers:{Origin:'https://game.example','CF-Connecting-IP':'192.0.2.1',Authorization:'Bearer user-token','Content-Type':'application/json'},body:JSON.stringify({challengeId:cid,prompt:'hello',model:'openai/gpt-oss-20b',provider:'huggingface'})});
+  globalThis.fetch=async(url,options)=>{
+    const u=new URL(url),body=options.body?JSON.parse(options.body):null;
+    if(u.hostname==='api.groq.com'){groqCalls++;assert.equal(body.model,config.model_name);return json(good);}
+    if(u.pathname==='/auth/v1/user')return json({id:user});
+    if(u.pathname==='/rest/v1/rpc/current_challenge')return json([{id:cid,prompt_limit:1500}]);
+    if(u.pathname==='/rest/v1/challenges')return json([{...challenge,model_configs:config}]);
+    if(u.pathname==='/rest/v1/rpc/reserve_groq_attempt'){
+      assert.equal(body.p_request_limit,10);assert.equal(body.p_window_token_limit,6500);
+      assert.ok(body.p_prompt_bound>=1024);assert.equal(body.p_user,user);
+      if(attempt)return new Response(JSON.stringify({code:'23505'}),{status:400});
+      attempt={id,user_id:user,challenge_id:cid,status:'generating'};
+      return json({attempt,dispatch_before:new Date(Date.now()+15000).toISOString()});
+    }
+    if(u.pathname==='/rest/v1/rpc/finish_groq_usage'){
+      assert.deepEqual(body,{p_attempt:id,p_outcome:'success',p_prompt_tokens:300,p_completion_tokens:500,p_total_tokens:800});usageSettled=true;return json({state:'success'});
+    }
+    if(u.pathname==='/rest/v1/rpc/finish_generation'){assert.ok(stored&&usageSettled);assert.equal(body.p_hash,await digest(html));attempt.status='completed';return json(attempt);}
+    throw Error('Unexpected URL '+url);
+  };
+  try{
+    const response=await worker.fetch(req(),bound);assert.equal(response.status,201);
+    const output=await response.json();assert.equal(output.provider,'groq');assert.equal(output.attempt.status,'completed');
+    assert.equal(output.ticket,undefined);assert.equal(output.spaceOrigin,undefined);
+    assert.equal(JSON.stringify(output).includes(secret),false);
+    assert.equal((await worker.fetch(req(),bound)).status,409);
+    assert.equal(groqCalls,1);
+  }finally{globalThis.fetch=original;}
+});
+test('pinned Groq provider rate failure never falls back to configured HF or retries; missing config never reserves',async()=>{
+  const original=globalThis.fetch;let groqCalls=0,reserves=0,finishes=0,usage=0;
+  const req=()=>new Request('https://api.example/generate',{method:'POST',headers:{Origin:'https://game.example','CF-Connecting-IP':'192.0.2.1',Authorization:'Bearer user-token','Content-Type':'application/json'},body:JSON.stringify({challengeId:cid,prompt:'hello'})});
+  globalThis.fetch=async(url,options)=>{
+    const u=new URL(url),data=options.body?JSON.parse(options.body):null;
+    if(u.hostname==='api.groq.com'){groqCalls++;return new Response('rate limited',{status:429});}
+    if(u.pathname==='/auth/v1/user')return json({id:user});
+    if(u.pathname==='/rest/v1/rpc/current_challenge')return json([{id:cid,prompt_limit:1500}]);
+    if(u.pathname==='/rest/v1/challenges')return json([{...challenge,model_configs:config}]);
+    if(u.pathname==='/rest/v1/rpc/reserve_groq_attempt'){reserves++;return json({attempt:{id,challenge_id:cid,status:'generating'},dispatch_before:new Date(Date.now()+15000).toISOString()});}
+    if(u.pathname==='/rest/v1/rpc/finish_groq_usage'){usage++;assert.equal(data.p_outcome,'failed');return json({state:'failed'});}
+    if(u.pathname==='/rest/v1/rpc/finish_generation'){finishes++;assert.equal(data.p_success,false);return json({status:'failed'});}
+    throw Error('Unexpected URL '+url);
+  };
+  try{
+    assert.equal((await worker.fetch(req(),{...env,GROQ_FREE_PLAN_CONFIRMED:'false'})).status,503);
+    assert.equal(reserves,0);
+    assert.equal((await worker.fetch(req(),env)).status,429);
+    assert.equal(groqCalls,1);assert.equal(reserves,1);assert.equal(usage,1);assert.equal(finishes,1);
+  }finally{globalThis.fetch=original;}
+});

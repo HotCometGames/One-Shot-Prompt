@@ -10,7 +10,7 @@ test('live adapter holds guest identity, verifies generation from backend, claim
   const request=async(url,options)=>{
     const u=new URL(url),data=options.body?JSON.parse(options.body):null;
     if(u.pathname==='/guest')return json({token:'signed-guest',expiresAt:'2999-01-01T00:00:00Z'});
-    if(u.pathname==='/generate'){assert.equal(options.headers['X-Guest-Token'],'signed-guest');assert.equal(data.prompt,'Hello');return json({ticket:'one-ticket',spaceOrigin:'https://example.hf.space'});}
+    if(u.pathname==='/generate'){assert.equal(options.headers['X-Guest-Token'],'signed-guest');assert.equal(data.prompt,'Hello');return json({provider:'huggingface',ticket:'one-ticket',spaceOrigin:'https://example.hf.space'});}
     if(u.pathname==='/attempt')return json(generated?{id,challengeId:id,status:'completed',claimed}:null);
     if(u.pathname==='/claim'){assert.equal(options.headers['X-Guest-Token'],'signed-guest');assert.equal(options.headers.Authorization,'Bearer verified-user');claimed=true;return json({status:'claimed'});}
     if(u.pathname==='/project/save')return json({id:project,moderationStatus:'pending',visibility:'private'});
@@ -37,4 +37,16 @@ test('Gradio API streams completion without trusting arbitrary generated HTML',a
     assert.match(url,/generate\/evt$/);return new Response('event: complete\ndata: ["completed"]\n\n',{headers:{'Content-Type':'text/event-stream'}});
   }});
   assert.equal(count,2);
+});
+test('server-side Groq client waits for verified attempt without calling browser inference',async()=>{
+  let called=0,complete=false;
+  const storage={getItem:()=>null,setItem(){},removeItem(){}};
+  const service=createLiveService({apiUrl:'https://api.example',contentOrigin:'https://content.example',auth:{accessToken:async()=>'user-token'},storage,
+    fetcher:async url=>{
+      const u=new URL(url);
+      if(u.pathname==='/generate'){complete=true;return json({provider:'groq',attempt:{id,challengeId:id,status:'completed'}});}
+      if(u.pathname==='/attempt')return json({id,challengeId:id,status:complete?'completed':'generating'});
+      throw Error(url);
+    },inference:async()=>called++});
+  assert.equal((await service.generate({challengeId:id,prompt:'Make a game'})).status,'complete');assert.equal(called,0);
 });

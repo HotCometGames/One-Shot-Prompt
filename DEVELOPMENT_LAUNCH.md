@@ -2,7 +2,7 @@
 
 This branch adds a real-service path but still defaults to the existing, explicitly
 labeled demo. It does not modify the public GitHub Pages deployment, hosted
-Supabase configuration, Cloudflare account, or Hugging Face account. Do not
+Supabase configuration, Cloudflare account, Groq account, or Hugging Face account. Do not
 enable paid resources. Do not make the branch the production deployment target
 until integration tests, model benchmarks, and owner approval are complete.
 
@@ -28,25 +28,34 @@ a mocked button test cannot establish actual Google/Supabase authorization.
 1. Use the existing free Supabase project only after a safe staging-test plan.
    The three foundation migrations already exist. The development-only
    fourth migration `20261229070651_staging_quota_cleanup_and_review.sql`
-   must be reviewed and applied to an approved staging database before enabling
-   generation or moderation. No new hosted migration has been applied. Create a real, pinned model configuration and scheduled challenge
+   and fifth migration `20261229082149_pinned_groq_provider_budget.sql`
+   must be reviewed and applied in order to an approved staging database before
+   enabling generation or moderation. No new hosted migration has been applied.
+   Create a real, pinned provider/model configuration and scheduled challenge
    after confirming the provider's model revision and tested limits. Do not
    seed fake ranked projects. Verify OAuth, RLS, real authenticated votes, and
    concurrent guest claim/attempt integrity before public launch.
-2. Configure a private Cloudflare Worker and R2 bucket binding `HTML_BUCKET`.
+2. After the Cloudflare eligibility gate (January 15, 2027), configure an
+   approved free, staging-only Cloudflare Worker and R2 bucket binding `HTML_BUCKET`.
+   Do not make a production Pages deployment; use separate HTTPS staging origins.
    Set public project URL / publishable key, server-only secret key,
-   random `GUEST_SIGNING_SECRET` and `INFERENCE_CALLBACK_SECRET` of at least
-   32 characters, trusted `API_RATE_LIMITER` binding, `DAILY_GENERATION_LIMIT=10` for initial
+   random `GUEST_SIGNING_SECRET` of at least 32 characters, trusted `API_RATE_LIMITER` binding, `DAILY_GENERATION_LIMIT=10` for initial
    staging (hard database-backed cap, required), `ALLOWED_ORIGINS` and
    separate HTTPS `CONTENT_ORIGIN`. Set the Worker on two distinct origins
    (one API, one approved isolated-content origin); app, API, and content must
    not share cookies. Review free-tier limits and hard spending restrictions.
    Do not enable R2 billing/paid Worker plan or add payment information without
-   explicit approval. Worker does not invoke a paid model API.
-3. Once eligible, deploy the contents of `hf-space/` to an approved free
+   explicit approval. If the free tier cannot handle the API, benchmark and
+   optimize rather than enable billing. Groq's server request is permitted
+   only when a genuinely eligible, Free-plan account is configured.
+3. Prefer Groq for the first approved staging challenge **only if eligible**.
+   See "Groq setup and hard free-only limits" below. A safe fallback option
+   for a later, independently pinned challenge is Hugging Face: once eligible, deploy the contents of `hf-space/` to an approved free
    ZeroGPU Gradio Space. Set its private callback secret to match the Worker,
    game API origin, model name, exact revision. Configure Worker's trusted
-   `HF_SPACE_ORIGIN` to its exact `https://...hf.space` origin.
+   `HF_SPACE_ORIGIN` to its exact `https://...hf.space` origin, with matching
+   `HF_MODEL_NAME`, `HF_MODEL_REVISION` (40-character commit), and private
+   `INFERENCE_CALLBACK_SECRET` of at least 32 characters.
    Validate model quality, costs, timing, anonymous Gradio API compatibility,
    rate limits, and the entire ticket/redeem/finish chain. The public Space
    accepts only a Worker-signed, prompt-bound, single-use attempt ticket.
@@ -74,7 +83,8 @@ a mocked button test cannot establish actual Google/Supabase authorization.
 6. For a staging-only frontend set `mode:'live'`, exact Worker `apiUrl` and
    separate `contentOrigin` in `src/game-config.js`; set Worker
    `GENERATION_ENABLED=true` only after the provider, rate limiter, storage
-   and actual daily challenge are verified. If a service is absent the app
+   and actual pinned daily challenge are verified. Never silently substitute a
+   different provider/model in a released challenge. If a service is absent the app
    reports unavailability, does not invent projects or rankings, and
    does not consume a shot from an unconfigured Worker. Keep the production
    branch and public URL unchanged until approval.
@@ -83,7 +93,102 @@ a mocked button test cannot establish actual Google/Supabase authorization.
    authenticated second-player vote, reload, and one-shot rejection with
    concurrent requests. Test account deletion/reports and content moderation,
    no untrusted access to browser credentials or network, cleanup, and provider
-   failure recovery before a public commercial launch.
+   failure recovery before a public commercial launch. Verify concurrent
+   Groq reservations across separate Worker requests and both model IDs,
+   real usage reporting including reasoning, real 429/disabled behavior,
+   and no automatic retry or alternate-provider call. Monitor limits with
+   the eligible account administrator before increasing any cap.
+
+## Groq setup and hard free-only limits
+
+The preferred adapter uses Groq's OpenAI-compatible chat endpoint from the
+Worker only, with a pinned production model, a single request per accepted
+attempt, `reasoning_effort: low`, `include_reasoning: false`, no tools, and
+bounded `max_completion_tokens`. The app does not call Groq directly, receive
+its API key, use a paid proxy, or send identity/credentials to the model.
+Do not put personal information into prompts. Disclose the external inference
+provider and relevant data-handling terms before inviting real users.
+
+**Eligibility and account ownership:** GroqCloud account registration requires
+an eligible adult account holder. Cal is not yet 18. Do not create an account
+using an inaccurate date of birth, ask another person to lend credentials,
+share keys, or bypass the age restriction. If a parent/guardian genuinely
+wishes to own and administer the account and the Customer Application, they
+must independently verify with Groq that the proposed arrangement and end-user
+audience (including minors, if applicable) are permitted, accept the applicable
+terms themselves, and control account security, billing and data handling.
+No adult ownership or eligibility has been verified and no Groq account or
+credential has been accessed. If Groq does not permit the arrangement, wait
+until the applicable eligibility conditions are satisfied. See
+[Groq Services Agreement](https://console.groq.com/docs/legal/services-agreement).
+
+**Free plan:** Official [Groq rate limits](https://console.groq.com/docs/rate-limits)
+list the production `openai/gpt-oss-120b` and `openai/gpt-oss-20b` Free plan at
+10 requests/minute, 100 requests/day, 8,000 tokens/minute and 200,000 tokens/day
+per model as checked December 29, 2026. The actual organization/project limits
+may differ. Use only a verified Free-plan project with no billing enabled or
+payment details, and configure the provider-side project limits at or below its
+actual allowance when available. Avoid other usage of that account while
+testing. Use one active Worker/database budget ledger per Groq project; never
+run staging and production simultaneously with the same key against separate
+databases, because application counters would not be shared. Disable staging
+before production cutover, and verify combined organization limits at Groq.
+If provider policy/plan requires billing or the allowance changes,
+stop. Application caps alone cannot guarantee an external provider's billing
+behavior. The key must be owned by the genuine eligible administrator and
+entered directly into Cloudflare Worker secrets (Dashboard → Worker →
+Settings → Variables and Secrets → Secret, or the security prompt from
+`wrangler secret put GROQ_API_KEY` on the approved staging Worker).
+Never send it in chat, put it in Git, frontend config, Pages environment
+variables, or a public Space.
+
+Staging Worker configuration (public values except the actual secret):
+
+| Setting | Initial staging | Hard application maximum |
+| --- | --- | --- |
+| `GROQ_ENABLED` | `true` only after approval and setup | Off by default |
+| `GROQ_FREE_PLAN_CONFIRMED` | `true` only after eligible administrator verifies free plan | Otherwise fail closed |
+| `GROQ_API_KEY` | private Worker Secret only | Never in source or browser |
+| `DAILY_GENERATION_LIMIT` | 10 | 40 when using Groq |
+| `GROQ_DAILY_REQUEST_LIMIT` | 10 | 40 per rolling 24h + 2m |
+| `GROQ_DAILY_TOKEN_LIMIT` | 40,000 | 160,000 reserved tokens per rolling 24h + 2m |
+| `GROQ_WINDOW_REQUEST_LIMIT` | 4 | 6 per rolling 2 minutes |
+| `GROQ_WINDOW_TOKEN_LIMIT` | 6,500 | 7,000 reserved tokens per rolling 2 minutes |
+
+For an approved Groq challenge, set `model_configs.provider='groq'`,
+`model_name='openai/gpt-oss-120b'` (preferred quality benchmark) or
+`'openai/gpt-oss-20b'` (compare in an unranked staging challenge),
+`model_revision='provider-managed'`, and
+`system_prompt_version='html-v1'`. Start with `max_output_tokens=2000`
+(includes reasoning and visible HTML, then benchmark before adjusting),
+`max_input_characters=1500`, `max_html_bytes=32768` and
+`max_generation_seconds=30`. The model ID and settings cannot change during
+a released competition. Groq may change the managed implementation behind its
+model identifier, so exact weights cannot be guaranteed; suspend a challenge
+if its pinned service becomes unavailable. No preview models, switching models,
+auto-fallback or paid upgrades. A later Hugging Face challenge pins its own
+provider and immutable model commit.
+
+The SQL reservation serializes on one account-wide application lock across
+models, users, and Worker instances before starting an attempt. It reserves
+actual UTF-8 message bytes plus 1,024 tokens of conservative framing overhead
+and the full completion/reasoning budget; no refund for unused tokens,
+provider errors, cancellations or account deletion. This is a conservative
+budget estimate, not Groq's exact tokenizer. The server compares returned usage
+to it and rejects unexpected model IDs, missing/over-budget usage, or anomalous
+reasoning counts. An anomaly or stale unsettled reservation pauses new dispatch
+until an authorized operator investigates real provider usage. The two-minute
+window and 15-second dispatch deadline are intentionally conservative under
+bursts; daily capacity is the lower of request and token ceilings, not a
+guarantee of 40 plays. Worker fetch times out at no more than 25 seconds.
+If a provider call fails after reservation, the attempt ends and the full
+reservation remains counted, with no retry or fallback. Requests rejected by
+the local quota before reservation consume no shot.
+
+Verify the official provider limits, real Free-plan status, actual reasoning
+accounting, and quality/latency on the approved HTTPS staging site using the
+eligible administrator's genuine key. The staged tests here use mocked Groq
+responses only; no real API request or paid resource has been used.
 
 ## Local checks
 
@@ -96,8 +201,9 @@ npm run dev
 
 For optional browser smoke tests, install Playwright in your local development
 environment and set CHROMIUM_PATH if necessary, then run
-`node scripts/browser-smoke.mjs`. The test uses mocked external services;
-it is not proof of a hosted OAuth login, Hugging Face GPU execution, R2 storage,
+`node scripts/browser-smoke.mjs` (Groq) or
+`SMOKE_PROVIDER=huggingface node scripts/browser-smoke.mjs`. The tests use mocked external services;
+it is not proof of a hosted OAuth login, Groq inference, Hugging Face GPU execution, R2 storage,
 or Cloudflare deployment. These must be checked on the actual staging service.
 
 A local probe of the real Google widget on `http://localhost:5175` reached the

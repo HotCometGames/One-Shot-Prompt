@@ -1,4 +1,9 @@
-import { enabled as generationReady, issueTicket, readTicket, authorizedProvider, verifyHtml, PREVIEW_CSP, dailyCap } from './inference.mjs';
+import { enabled as hfReady, issueTicket, readTicket, authorizedProvider, verifyHtml, PREVIEW_CSP, dailyCap } from './inference.mjs';
+import {groqReady,groqLimits,eligibleGroqConfig,groqPrompt,executeGroq} from './groq.mjs';
+const generationReady=env=>hfReady(env)||groqReady(env);
+const pinnedHfReady=(env,c)=>hfReady(env)&&c?.provider==='huggingface'&&c.model_name===env.HF_MODEL_NAME&&c.model_revision===env.HF_MODEL_REVISION&&/^[a-f0-9]{40}$/.test(c.model_revision||'')&&c.system_prompt_version==='html-v1'&&c.max_output_tokens>=1&&c.max_output_tokens<=4000&&c.max_html_bytes>=1&&c.max_html_bytes<=32768&&c.max_generation_seconds>=1&&c.max_generation_seconds<=80;
+const pinnedReady=(env,c)=>c?.provider==='groq'?groqReady(env)&&eligibleGroqConfig(c):pinnedHfReady(env,c);
+
 // Cloudflare Worker API boundary. No browser can invoke privileged RPCs directly.
 const encoder = new TextEncoder();
 const hex = data => Array.from(new Uint8Array(data), n => n.toString(16).padStart(2, '0')).join('');
@@ -32,7 +37,8 @@ function service(env) {
       if(code==='23505') bad(409,'This operation already exists or the username is taken.');
       if(code==='42501') bad(403,'Not authorized.');
       if(code==='22023'||code==='23514'||code==='22P02') bad(400,'Invalid input.');
-      if(code==='PT429')bad(429,'The daily generation capacity is reached. Try again tomorrow.');
+      if(code==='PT429')bad(429,'Generation capacity is currently reached. Try again later.');
+      if(code==='PT503')bad(503,'The pinned model is temporarily unavailable.');
       if(code==='PT409')bad(409,'The submission changed since review. Reopen it before deciding.');
       if(code==='P0001') bad(409,'Operation is unavailable in its current state.');
       bad(502,'Database operation failed.');
@@ -95,6 +101,23 @@ async function body(request,maxBytes=8192) {
   try { const parsed=JSON.parse(out+decoder.decode());if(!parsed||Array.isArray(parsed)||typeof parsed!=='object')throw Error();return parsed; }
   catch { bad(400,'Invalid JSON.'); }
 }
+// Trusted model configuration is read from the immutable released challenge,
+// never from the browser's submitted model, provider or generation options.
+async function dailyModel(db,challengeId){
+  const [c]=await db.rows('challenges',{select:'title,description,model_configs(provider,model_name,model_revision,system_prompt_version,max_input_characters,max_output_tokens,max_html_bytes,max_generation_seconds)',id:'eq.'+uuid(challengeId),limit:'1'});
+  return c||null;
+}
+async function verifiedStorage(env,attemptId,html,max){
+  let bytes;try{bytes=verifyHtml(html,max);}catch{bad(422,'Generation did not produce an eligible HTML result.');}
+  const key='attempts/'+attemptId+'.html',hash=await sha256(bytes);
+  const written=await env.HTML_BUCKET.put(key,bytes,{onlyIf:{etagDoesNotMatch:'*'},httpMetadata:{contentType:'text/html; charset=utf-8'}});
+  if(!written){
+    const existing=await env.HTML_BUCKET.get(key);
+    if(!existing||existing.size!==bytes.length||await sha256(await existing.arrayBuffer())!==hash)bad(409,'Conflicting result.');
+  }
+  return {p_success:true,p_key:key,p_hash:hash,p_bytes:bytes.length};
+}
+
 async function handle(request,env) {
   const url=new URL(request.url), path=url.pathname.replace(/\/$/,'')||'/', method=request.method;
   if(path==='/health'&&method==='GET') return json({ok:true,mode:generationReady(env)?'live':'foundation',generationEnabled:generationReady(env)});
@@ -114,15 +137,15 @@ async function handle(request,env) {
     return new Response(bytes,{headers:{'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':PREVIEW_CSP+"; sandbox allow-scripts; frame-ancestors "+parents,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Permissions-Policy':'camera=(), microphone=(), geolocation=(), payment=()'}});
   }
   if((path==='/inference/start'||path==='/inference/finish')&&method==='POST'){
-    if(!generationReady(env)||!await authorizedProvider(request,env.INFERENCE_CALLBACK_SECRET))bad(403,'Provider authentication required.');
+    if(!hfReady(env)||!await authorizedProvider(request,env.INFERENCE_CALLBACK_SECRET))bad(403,'Provider authentication required.');
     const data=await body(request,196608);
     let ticket;try{ticket=await readTicket(data.ticket,env.GUEST_SIGNING_SECRET)}catch{bad(401,'Invalid or expired generation ticket.');}
     const [attempt]=await db.rows('attempts',{select:'id,status,challenge_id,prompt_hash,result_hash,result_storage_key,result_size_bytes',id:'eq.'+uuid(ticket.attemptId),limit:'1'});
     if(!attempt||attempt.prompt_hash!==ticket.promptHash)bad(403,'Generation ticket does not match attempt.');
+    const challenge=await dailyModel(db,attempt.challenge_id);
+    if(!pinnedHfReady(env,challenge?.model_configs))bad(503,'Pinned Hugging Face model unavailable.');
     if(path==='/inference/start'){
       if(typeof data.prompt!=='string'||await sha256(data.prompt)!==ticket.promptHash)bad(400,'Prompt does not match ticket.');
-      const [challenge]=await db.rows('challenges',{select:'title,description,model_configs(model_name,model_revision,system_prompt_version,max_input_characters,max_output_tokens,max_html_bytes,max_generation_seconds)',id:'eq.'+attempt.challenge_id,limit:'1'});
-      if(!challenge?.model_configs)bad(503,'Daily model configuration unavailable.');
       await db.rpc('start_generation',{p_attempt:attempt.id});
       return json(challenge);
     }
@@ -131,18 +154,11 @@ async function handle(request,env) {
     if(!Number.isInteger(data.duration)||data.duration<0||data.duration>900||typeof data.success!=='boolean')bad(400,'Invalid completion.');
     const args={p_attempt:attempt.id,p_success:false,p_duration:data.duration};
     if(data.success){
-      const [c]=await db.rows('challenges',{select:'model_configs(max_html_bytes,max_generation_seconds)',id:'eq.'+attempt.challenge_id,limit:'1'});
-      let bytes;
-      try{if(data.duration>c.model_configs.max_generation_seconds)throw Error();bytes=verifyHtml(data.html,c.model_configs.max_html_bytes)}catch{
-        await db.rpc('finish_generation',args);bad(422,'Generation did not produce an eligible HTML result.');
-      }
-      const key='attempts/'+attempt.id+'.html',hash=await sha256(bytes);
-      const written=await env.HTML_BUCKET.put(key,bytes,{onlyIf:{etagDoesNotMatch:'*'},httpMetadata:{contentType:'text/html; charset=utf-8'}});
-      if(!written){
-        const existing=await env.HTML_BUCKET.get(key);
-        if(!existing||existing.size!==bytes.length||await sha256(await existing.arrayBuffer())!==hash)bad(409,'Conflicting result.');
-      }
-      Object.assign(args,{p_success:true,p_key:key,p_hash:hash,p_bytes:bytes.length});
+      try{
+        if(data.duration>challenge.model_configs.max_generation_seconds)bad(422,'Generation exceeded time limit.');
+        Object.assign(args,await verifiedStorage(env,attempt.id,data.html,challenge.model_configs.max_html_bytes));
+      }catch(err){await db.rpc('finish_generation',args);throw err;}
+
     }
     const result=await db.rpc('finish_generation',args);
     return json({status:result.status});
@@ -159,7 +175,9 @@ async function handle(request,env) {
   };
   if(method==='GET'&&path==='/challenge') {
     const [c]=await db.rpc('current_challenge');
-    return json(c?{id:c.id,number:c.challenge_number,title:c.title,description:c.description,startsAt:c.starts_at,endsAt:c.ends_at,votingEndsAt:c.voting_ends_at,promptLimit:c.prompt_limit}:null);
+    if(!c)return json(null);
+    const daily=await dailyModel(db,c.id),config=daily?.model_configs;
+    return json({id:c.id,number:c.challenge_number,title:c.title,description:c.description,startsAt:c.starts_at,endsAt:c.ends_at,votingEndsAt:c.voting_ends_at,promptLimit:c.prompt_limit,provider:config?.provider??null,model:config?.model_name??null,generationEnabled:Boolean(pinnedReady(env,config))});
   }
   if(method==='GET'&&path==='/session') {
     if(!user)return json(null);
@@ -181,9 +199,38 @@ async function handle(request,env) {
     const [challenge]=await db.rpc('current_challenge');
     if(!challenge||challenge.id!==challengeId)bad(409,'This challenge is closed.');
     if(typeof data.prompt!=='string'||!data.prompt.trim()||[...data.prompt].length>challenge.prompt_limit)bad(400,'Enter a valid prompt.');
+    const model=await dailyModel(db,challengeId),config=model?.model_configs;
+    if(!pinnedReady(env,config))bad(503,'The pinned daily model is not configured. No attempt consumed.');
     const hash=await sha256(data.prompt);
-    const attempt=await db.rpc('reserve_attempt_with_quota',{...args,p_challenge:challengeId,p_prompt_hash:hash,p_prompt_length:[...data.prompt].length,p_daily_cap:dailyCap(env)});
-    return json({attempt:safeAttempt(attempt),ticket:await issueTicket(attempt.id,hash,env.GUEST_SIGNING_SECRET),spaceOrigin:env.HF_SPACE_ORIGIN},201);
+    const reserve={...args,p_challenge:challengeId,p_prompt_hash:hash,p_prompt_length:[...data.prompt].length,p_daily_cap:dailyCap(env)};
+    if(config.provider==='huggingface'){
+      const attempt=await db.rpc('reserve_attempt_with_quota',reserve);
+      return json({provider:'huggingface',attempt:safeAttempt(attempt),ticket:await issueTicket(attempt.id,hash,env.GUEST_SIGNING_SECRET),spaceOrigin:env.HF_SPACE_ORIGIN},201);
+    }
+    if(config.provider!=='groq')bad(503,'The pinned daily model is unavailable. No attempt consumed.');
+    const limits=groqLimits(env);
+    let prepared;try{prepared=groqPrompt(model,data.prompt,config,limits)}catch{bad(400,'The prompt exceeds the configured free-tier token budget. No attempt consumed.');}
+    const {attempt,dispatch_before}=await db.rpc('reserve_groq_attempt',{...reserve,p_prompt_bound:prepared.promptBound,p_request_limit:limits.dailyRequests,p_daily_token_limit:limits.dailyTokens,p_window_request_limit:limits.windowRequests,p_window_token_limit:limits.windowTokens});
+    // The database starts this attempt atomically with the budget reservation.
+    // One external request only; no retries or cross-provider fallback.
+    const result=await executeGroq({env,config,prepared,dispatchBefore:dispatch_before});
+    const finish={p_attempt:attempt.id,p_success:false,p_duration:result.duration??0};
+    let usage;
+    try{
+      usage=await db.rpc('finish_groq_usage',{p_attempt:attempt.id,p_outcome:result.outcome,...result.usage});
+    }catch(err){await db.rpc('finish_generation',finish).catch(()=>{});throw err;}
+    if(result.outcome!=='success'||usage?.state!=='success'){
+      await db.rpc('finish_generation',finish);
+      if(result.reason==='rate-limit')bad(429,'The pinned AI provider reached its rate limit. This attempt has ended.');
+      bad(503,'The pinned provider did not complete a verified generation. This attempt has ended.');
+    }
+    try{
+      if(result.duration>config.max_generation_seconds)bad(422,'Generation exceeded time limit.');
+      Object.assign(finish,await verifiedStorage(env,attempt.id,result.html,config.max_html_bytes));
+    }catch(err){await db.rpc('finish_generation',finish);throw err;}
+    const completed=await db.rpc('finish_generation',finish);
+    if(completed.status!=='completed')bad(409,'Generation could not be confirmed.');
+    return json({provider:'groq',attempt:safeAttempt(completed)},201);
   }
   if(method==='GET'&&path==='/attempt/preview'){
     if(!env.HTML_BUCKET)bad(503,'Storage unavailable.');
