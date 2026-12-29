@@ -46,3 +46,14 @@ npx --yes wrangler@4.177.0 deploy --dry-run --config workers/staging-content/wra
 
 Do not use actual deploy commands in a restricted environment; use the
 authorized Cloudflare dashboard Git integration above. [Cloudflare Workers Builds configuration](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/).
+
+## Initial staging deployment checkpoint
+
+The staging D1 database and empty HTML schema have been provisioned. Both
+staging Worker placeholders are connected to this development branch, with
+separate build roots and Preview Builds off. The first Git build should
+bundle the already-verified Worker without touching Pages or production.
+Verify both build results, API `/health` foundation readiness, content
+`/health` 404, API content route 404, and alternative host rejection before
+configuring runtime secrets. Keep generation, Groq and maintenance disabled;
+never enable billing. No runtime or frontend change is included here.
