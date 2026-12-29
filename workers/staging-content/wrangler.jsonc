@@ -1,0 +1,28 @@
+{
+  "name": "one-shot-prompt-staging-content",
+  "account_id": "66c62fd6a9a9993b0a151f59c741abca",
+  "main": "../../backend/deploy/worker.mjs",
+  "compatibility_date": "2026-12-29",
+  "workers_dev": true,
+  "preview_urls": false,
+  "keep_vars": true,
+  "vars": {
+    "WORKER_MODE": "content",
+    "API_ORIGIN": "https://one-shot-prompt-staging-api.hotcometgames.workers.dev",
+    "CONTENT_ORIGIN": "https://one-shot-prompt-staging-content.hotcometgames.workers.dev",
+    "ALLOWED_ORIGINS": "https://one-shot-prompt-staging.pages.dev",
+    "SUPABASE_URL": "https://nggmyngejzkusoevebdx.supabase.co",
+    "GENERATION_ENABLED": "false",
+    "GROQ_ENABLED": "false",
+    "GROQ_FREE_PLAN_CONFIRMED": "false",
+    "MAINTENANCE_ENABLED": "false",
+    "DAILY_GENERATION_LIMIT": "10"
+  },
+  "d1_databases": [
+    {
+      "binding": "HTML_DB",
+      "database_name": "one-shot-prompt-staging-html",
+      "database_id": "933be7b8-9c87-43ee-b6e9-5911419eaee0"
+    }
+  ]
+}
