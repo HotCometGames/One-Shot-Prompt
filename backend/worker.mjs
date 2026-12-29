@@ -1,10 +1,10 @@
 import {normalizeUsername} from '../src/username.js';
 import {withHtmlStorage} from './html-storage.mjs';
 import { enabled as hfReady, issueTicket, readTicket, authorizedProvider, verifyHtml, PREVIEW_CSP, dailyCap } from './inference.mjs';
-import {groqReady,groqLimits,eligibleGroqConfig,groqPrompt,executeGroq} from './groq.mjs';
+import {groqReady,groqTestWindow,groqLimits,eligibleGroqConfig,groqPrompt,executeGroq} from './groq.mjs';
 const generationReady=env=>hfReady(env)||groqReady(env);
 const pinnedHfReady=(env,c)=>hfReady(env)&&c?.provider==='huggingface'&&c.model_name===env.HF_MODEL_NAME&&c.model_revision===env.HF_MODEL_REVISION&&/^[a-f0-9]{40}$/.test(c.model_revision||'')&&c.system_prompt_version==='html-v1'&&c.max_output_tokens>=1&&c.max_output_tokens<=4000&&c.max_html_bytes>=1&&c.max_html_bytes<=32768&&c.max_generation_seconds>=1&&c.max_generation_seconds<=80;
-const pinnedReady=(env,c)=>c?.provider==='groq'?groqReady(env)&&eligibleGroqConfig(c):pinnedHfReady(env,c);
+const pinnedReady=(env,c)=>c?.provider==='groq'?groqReady(env)&&c.model_name==='openai/gpt-oss-120b'&&eligibleGroqConfig(c):pinnedHfReady(env,c);
 
 // Cloudflare Worker API boundary. No browser can invoke privileged RPCs directly.
 const encoder = new TextEncoder();
@@ -122,7 +122,8 @@ async function verifiedStorage(env,attemptId,html,max){
 
 async function handle(request,env) {
   const url=new URL(request.url), path=url.pathname.replace(/\/$/,'')||'/', method=request.method;
-  if(path==='/health'&&method==='GET') return json({ok:true,mode:generationReady(env)?'live':'foundation',generationEnabled:generationReady(env)});
+  // Public readiness does not advertise a private Groq test.
+  if(path==='/health'&&method==='GET') return json({ok:true,mode:hfReady(env)?'live':'foundation',generationEnabled:hfReady(env)});
   const db=service(env);
   // Dedicated content origin returns approved, verified HTML only. No auth
   // or profile endpoints are available there.
@@ -169,6 +170,20 @@ async function handle(request,env) {
   if(authorization&&!authorization.startsWith('Bearer ')) bad(401,'Invalid authorization.');
   const user=await db.user(authorization?.slice(7));
   const requireUser=()=>user||bad(401,'Sign in required.');
+  const adultTester=async challengeId=>{
+    if(!groqTestWindow(env)||!user||user!==env.GROQ_TESTER_USER_ID||challengeId!==env.GROQ_TEST_CHALLENGE_ID)return false;
+    const [account]=await db.rows('account_controls',{select:'account_status',user_id:'eq.'+user,limit:'1'});
+    return account?.account_status==='active';
+  };
+  const requireGroqTester=async challengeId=>{
+    if(!await adultTester(challengeId))bad(403,'This private staging test is not available to this account.');
+  };
+  const enforcePrivateTest=async challengeId=>{
+    const model=await dailyModel(db,challengeId);
+    if(!model?.model_configs?.provider)bad(404,'Challenge unavailable.');
+    if(model.model_configs.provider==='groq')await requireGroqTester(challengeId);
+    return model;
+  };
   const identity=async()=>{
     if(user) return {p_user:user,p_guest:null};
     const guest=await guestIdentity(request,db,env);
@@ -179,6 +194,7 @@ async function handle(request,env) {
     const [c]=await db.rpc('current_challenge');
     if(!c)return json(null);
     const daily=await dailyModel(db,c.id),config=daily?.model_configs;
+    if(config?.provider==='groq'&&!await adultTester(c.id))return json(null);
     return json({id:c.id,number:c.challenge_number,title:c.title,description:c.description,startsAt:c.starts_at,endsAt:c.ends_at,votingEndsAt:c.voting_ends_at,promptLimit:c.prompt_limit,provider:config?.provider??null,model:config?.model_name??null,generationEnabled:Boolean(pinnedReady(env,config))});
   }
   if(method==='GET'&&path==='/session') {
@@ -191,25 +207,28 @@ async function handle(request,env) {
     await limit(request,env,'guest');return json(await issueGuest(db,env),201);
   }
   if(method==='GET'&&path==='/attempt') {
-    const args=await identity();
-    return json(safeAttempt(await db.rpc('get_attempt',{...args,p_challenge:uuid(url.searchParams.get('challengeId'))})));
+    const args=await identity(),challengeId=uuid(url.searchParams.get('challengeId'));
+    await enforcePrivateTest(challengeId);
+    return json(safeAttempt(await db.rpc('get_attempt',{...args,p_challenge:challengeId})));
   }
   if(method==='POST'&&path==='/generate') {
     if(!generationReady(env))bad(503,'Real AI generation is not connected yet.');
-    await limit(request,env,'generation');
-    const data=await body(request),challengeId=uuid(data.challengeId),args=await identity();
+    const data=await body(request),challengeId=uuid(data.challengeId);
     const [challenge]=await db.rpc('current_challenge');
     if(!challenge||challenge.id!==challengeId)bad(409,'This challenge is closed.');
     if(typeof data.prompt!=='string'||!data.prompt.trim()||[...data.prompt].length>challenge.prompt_limit)bad(400,'Enter a valid prompt.');
     const model=await dailyModel(db,challengeId),config=model?.model_configs;
     if(!pinnedReady(env,config))bad(503,'The pinned daily model is not configured. No attempt consumed.');
-    const hash=await sha256(data.prompt);
+    if(config.provider==='groq')await requireGroqTester(challengeId);
+    await limit(request,env,'generation');
+    const args=await identity(),hash=await sha256(data.prompt);
     const reserve={...args,p_challenge:challengeId,p_prompt_hash:hash,p_prompt_length:[...data.prompt].length,p_daily_cap:dailyCap(env)};
     if(config.provider==='huggingface'){
       const attempt=await db.rpc('reserve_attempt_with_quota',reserve);
       return json({provider:'huggingface',attempt:safeAttempt(attempt),ticket:await issueTicket(attempt.id,hash,env.GUEST_SIGNING_SECRET),spaceOrigin:env.HF_SPACE_ORIGIN},201);
     }
     if(config.provider!=='groq')bad(503,'The pinned daily model is unavailable. No attempt consumed.');
+    if(!args.p_user||args.p_guest)bad(403,'Private adult test only.');
     const limits=groqLimits(env);
     let prepared;try{prepared=groqPrompt(model,data.prompt,config,limits)}catch{bad(400,'The prompt exceeds the configured free-tier token budget. No attempt consumed.');}
     const {attempt,dispatch_before}=await db.rpc('reserve_groq_attempt',{...reserve,p_prompt_bound:prepared.promptBound,p_request_limit:limits.dailyRequests,p_daily_token_limit:limits.dailyTokens,p_window_request_limit:limits.windowRequests,p_window_token_limit:limits.windowTokens});
@@ -237,6 +256,7 @@ async function handle(request,env) {
   if(method==='GET'&&path==='/attempt/preview'){
     if(!env.HTML_BUCKET)bad(503,'Storage unavailable.');
     const args=await identity(),challenge=uuid(url.searchParams.get('challengeId'));
+    await enforcePrivateTest(challenge);
     const filter=args.p_user?{user_id:'eq.'+args.p_user}:{guest_session_id:'eq.'+args.p_guest,user_id:'is.null',expires_at:'gt.'+new Date().toISOString()};
     const [a]=await db.rows('attempts',{select:'result_storage_key,result_hash,result_size_bytes',challenge_id:'eq.'+challenge,status:'eq.completed',...filter,limit:'1'});
     if(!a)bad(404,'Preview unavailable.');
@@ -251,18 +271,23 @@ async function handle(request,env) {
     requireUser();await limit(request,env,'write');
     const data=await body(request), guest=await guestIdentity(request,db,env);
     if(!guest)bad(401,'Original guest token required.');
-    return json(await db.rpc('claim_guest',{p_user:user,p_guest:guest.id,p_challenge:uuid(data.challengeId)}));
+    const challenge=uuid(data.challengeId),model=await dailyModel(db,challenge);
+    if(model?.model_configs?.provider==='groq')bad(403,'Guest claims are unavailable for private tests.');
+    return json(await db.rpc('claim_guest',{p_user:user,p_guest:guest.id,p_challenge:challenge}));
   }
   if(method==='POST'&&path==='/draft') {
     await limit(request,env,'write');
     const data=await body(request),args=await identity();
     if(typeof data.title!=='string'||typeof data.description!=='string'||!Array.isArray(data.tags)||data.tags.length>5||data.tags.some(t=>typeof t!=='string'||t.length>100))bad(400,'Invalid metadata.');
-    return json(safeAttempt(await db.rpc('save_draft',{...args,p_challenge:uuid(data.challengeId),p_title:data.title,p_description:data.description,p_tags:data.tags})));
+    const challenge=uuid(data.challengeId);await enforcePrivateTest(challenge);
+    return json(safeAttempt(await db.rpc('save_draft',{...args,p_challenge:challenge,p_title:data.title,p_description:data.description,p_tags:data.tags})));
   }
   if(method==='POST'&&path==='/project/save') {
     requireUser();await limit(request,env,'write');
     if(!env.HTML_BUCKET)bad(503,'Durable HTML storage is not connected.');
     const data=await body(request),challenge=uuid(data.challengeId);
+    const model=await dailyModel(db,challenge);
+    if(!model||model.model_configs?.provider==='groq')bad(403,'Private test results cannot be submitted or published.');
     const [a]=await db.rows('attempts',{select:'id,result_storage_key,result_hash,result_size_bytes',user_id:'eq.'+user,challenge_id:'eq.'+challenge,status:'eq.completed',limit:'1'});
     if(!a)bad(409,'No completed result.');
     const obj=await env.HTML_BUCKET.get(a.result_storage_key);
@@ -274,7 +299,11 @@ async function handle(request,env) {
     // Do not expose generated content until an isolated content origin is deployed.
     if(!env.CONTENT_ORIGIN||!env.HTML_BUCKET)bad(503,'Publishing is not enabled.');
     const data=await body(request);
-    return json(safeProject(await db.rpc('publish_project',{p_user:user,p_project:uuid(data.projectId)})));
+    const projectId=uuid(data.projectId),[project]=await db.rows('projects',{select:'challenge_id',id:'eq.'+projectId,user_id:'eq.'+user,limit:'1'});
+    if(!project)bad(404,'Project unavailable.');
+    const model=await dailyModel(db,project.challenge_id);
+    if(!model||model.model_configs?.provider==='groq')bad(403,'Private test results cannot be published.');
+    return json(safeProject(await db.rpc('publish_project',{p_user:user,p_project:projectId})));
   }
   if(method==='GET'&&path==='/projects') {
     const sort=url.searchParams.get('sort')||'recent', challenge=url.searchParams.get('challengeId');

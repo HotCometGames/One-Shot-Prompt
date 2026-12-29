@@ -6,13 +6,13 @@ import {digest} from './inference.mjs';
 const id='12345678-1234-1234-1234-123456789abc',user='87654321-1234-1234-1234-123456789abc',cid='99999999-1234-1234-1234-123456789abc';
 const html='<html><body>Test</body></html>',secret='not-a-real-key-only-for-local-tests';
 const config={provider:'groq',model_name:'openai/gpt-oss-120b',model_revision:'provider-managed',system_prompt_version:'html-v1',max_input_characters:1500,max_output_tokens:2000,max_html_bytes:32768,max_generation_seconds:30};
-const env={GENERATION_ENABLED:'true',DAILY_GENERATION_LIMIT:'10',GROQ_ENABLED:'true',GROQ_FREE_PLAN_CONFIRMED:'true',GROQ_API_KEY:secret,GROQ_DAILY_REQUEST_LIMIT:'10',GROQ_DAILY_TOKEN_LIMIT:'40000',GROQ_WINDOW_REQUEST_LIMIT:'4',GROQ_WINDOW_TOKEN_LIMIT:'6500',ALLOWED_ORIGINS:'https://game.example',CONTENT_ORIGIN:'https://content.example',SUPABASE_URL:'https://db.example',SUPABASE_PUBLISHABLE_KEY:'public',SUPABASE_SECRET_KEY:'server',GUEST_SIGNING_SECRET:'g'.repeat(48),API_RATE_LIMITER:{limit:async()=>({success:true})},HTML_BUCKET:{},HF_SPACE_ORIGIN:'https://game.hf.space',HF_MODEL_NAME:'hf-test',HF_MODEL_REVISION:'a'.repeat(40),INFERENCE_CALLBACK_SECRET:'c'.repeat(48)};
+const env={GENERATION_ENABLED:'true',DAILY_GENERATION_LIMIT:'10',GROQ_ENABLED:'true',GROQ_TESTER_USER_ID:user,GROQ_TEST_CHALLENGE_ID:cid,GROQ_TEST_EXPIRES_AT:new Date(Date.now()+1800000).toISOString().replace(/\.\d{3}Z$/,'Z'),GROQ_FREE_PLAN_CONFIRMED:'true',GROQ_API_KEY:secret,GROQ_DAILY_REQUEST_LIMIT:'10',GROQ_DAILY_TOKEN_LIMIT:'40000',GROQ_WINDOW_REQUEST_LIMIT:'4',GROQ_WINDOW_TOKEN_LIMIT:'6500',ALLOWED_ORIGINS:'https://game.example',CONTENT_ORIGIN:'https://content.example',SUPABASE_URL:'https://db.example',SUPABASE_PUBLISHABLE_KEY:'public',SUPABASE_SECRET_KEY:'server',GUEST_SIGNING_SECRET:'g'.repeat(48),API_RATE_LIMITER:{limit:async()=>({success:true})},HTML_BUCKET:{},HF_SPACE_ORIGIN:'https://game.hf.space',HF_MODEL_NAME:'hf-test',HF_MODEL_REVISION:'a'.repeat(40),INFERENCE_CALLBACK_SECRET:'c'.repeat(48)};
 const json=v=>new Response(JSON.stringify(v),{headers:{'Content-Type':'application/json'}});
 const good={model:config.model_name,choices:[{finish_reason:'stop',message:{content:html}}],usage:{prompt_tokens:300,completion_tokens:500,total_tokens:800,completion_tokens_details:{reasoning_tokens:250}}};
 const challenge={title:'Build a tiny game',description:'Make it interactive'};
 const prepared=groqPrompt(challenge,'hello',config,groqLimits(env));
 test('Groq Free gate hard limits, stable production model, and conservative input plus reasoning budget',()=>{
-  assert.ok(groqReady(env));assert.equal(groqReady({...env,GROQ_FREE_PLAN_CONFIRMED:'false'}),false);
+  assert.ok(groqReady(env));assert.equal(groqReady({...env,GROQ_TESTER_USER_ID:undefined}),false);assert.equal(groqReady({...env,GROQ_TEST_EXPIRES_AT:'2000-01-01T00:00:00Z'}),false);assert.equal(groqReady({...env,GROQ_FREE_PLAN_CONFIRMED:'false'}),false);
   assert.equal(groqReady({...env,GROQ_DAILY_REQUEST_LIMIT:'41'}),false);
   assert.equal(groqReady({...env,GROQ_DAILY_TOKEN_LIMIT:'160001'}),false);
   assert.equal(groqReady({...env,GROQ_WINDOW_TOKEN_LIMIT:'7001'}),false);
@@ -54,6 +54,7 @@ test('Worker server-side Groq success, duplicate shot rejection and no browser-s
     const u=new URL(url),body=options.body?JSON.parse(options.body):null;
     if(u.hostname==='api.groq.com'){groqCalls++;assert.equal(body.model,config.model_name);return json(good);}
     if(u.pathname==='/auth/v1/user')return json({id:user});
+    if(u.pathname==='/rest/v1/account_controls')return json([{account_status:'active'}]);
     if(u.pathname==='/rest/v1/rpc/current_challenge')return json([{id:cid,prompt_limit:1500}]);
     if(u.pathname==='/rest/v1/challenges')return json([{...challenge,model_configs:config}]);
     if(u.pathname==='/rest/v1/rpc/reserve_groq_attempt'){
@@ -85,6 +86,7 @@ test('pinned Groq provider rate failure never falls back to configured HF or ret
     const u=new URL(url),data=options.body?JSON.parse(options.body):null;
     if(u.hostname==='api.groq.com'){groqCalls++;return new Response('rate limited',{status:429});}
     if(u.pathname==='/auth/v1/user')return json({id:user});
+    if(u.pathname==='/rest/v1/account_controls')return json([{account_status:'active'}]);
     if(u.pathname==='/rest/v1/rpc/current_challenge')return json([{id:cid,prompt_limit:1500}]);
     if(u.pathname==='/rest/v1/challenges')return json([{...challenge,model_configs:config}]);
     if(u.pathname==='/rest/v1/rpc/reserve_groq_attempt'){reserves++;return json({attempt:{id,challenge_id:cid,status:'generating'},dispatch_before:new Date(Date.now()+15000).toISOString()});}
@@ -97,5 +99,41 @@ test('pinned Groq provider rate failure never falls back to configured HF or ret
     assert.equal(reserves,0);
     assert.equal((await worker.fetch(req(),env)).status,429);
     assert.equal(groqCalls,1);assert.equal(reserves,1);assert.equal(usage,1);assert.equal(finishes,1);
+  }finally{globalThis.fetch=original;}
+});
+
+test('private Groq test denies guests, unrelated users, suspended users, invalid windows and public publication before reservation',async()=>{
+  const original=globalThis.fetch;let calls=0,active=true,reserves=0;
+  const bound={...env,INFERENCE_CALLBACK_SECRET:undefined};
+  const req=(path,token,method='GET',data)=>new Request('https://api.example'+path,{method,headers:{Origin:'https://game.example','CF-Connecting-IP':'192.0.2.1',...(token?{Authorization:'Bearer '+token}:{}),...(data?{'Content-Type':'application/json'}:{})},...(data?{body:JSON.stringify(data)}:{})});
+  globalThis.fetch=async(url,opts)=>{
+    const u=new URL(url);
+    if(u.hostname==='api.groq.com'){calls++;throw Error('unauthorized provider call');}
+    if(u.pathname==='/auth/v1/user')return opts.headers.Authorization==='Bearer bad-token'?new Response('{}',{status:401}):json({id:opts.headers.Authorization==='Bearer adult-token'?user:id});
+    if(u.pathname==='/rest/v1/rpc/current_challenge')return json([{id:cid,prompt_limit:1500}]);
+    if(u.pathname==='/rest/v1/challenges')return json([{...challenge,model_configs:config}]);
+    if(u.pathname==='/rest/v1/account_controls')return json([{account_status:active?'active':'suspended'}]);
+    if(u.pathname==='/rest/v1/projects')return json([{challenge_id:cid}]);
+    if(u.pathname.endsWith('/reserve_groq_attempt'))reserves++;
+    throw Error('Unexpected database mutation '+url);
+  };
+  try{
+    const payload={challengeId:cid,prompt:'hello'};
+    for(const token of [null,'minor-token','bad-token']){
+      assert.ok([401,403].includes((await worker.fetch(req('/generate',token,'POST',payload),bound)).status));
+      if(token!=='bad-token'){const result=await worker.fetch(req('/challenge',token),bound);assert.equal(await result.json(),null);}
+    }
+    const health=await worker.fetch(req('/health'),bound);assert.equal((await health.json()).generationEnabled,false);
+    active=false;
+    assert.equal((await worker.fetch(req('/generate','adult-token','POST',payload),bound)).status,403);
+    active=true;
+    for(const settings of [{GROQ_TESTER_USER_ID:''},{GROQ_TEST_CHALLENGE_ID:id},{GROQ_TEST_EXPIRES_AT:'2000-01-01T00:00:00Z'},{GROQ_TEST_EXPIRES_AT:'2099-01-01T00:00:00Z'}]){
+      assert.ok([403,503].includes((await worker.fetch(req('/generate','adult-token','POST',payload),{...bound,...settings})).status));
+    }
+    const accepted=await worker.fetch(req('/challenge','adult-token'),bound);assert.equal((await accepted.json()).generationEnabled,true);
+    assert.equal((await worker.fetch(req('/attempt?challengeId='+cid,'minor-token'),bound)).status,403);
+    assert.equal((await worker.fetch(req('/project/save','adult-token','POST',{challengeId:cid}),bound)).status,403);
+    assert.equal((await worker.fetch(req('/project/publish','adult-token','POST',{projectId:id}),bound)).status,403);
+    assert.equal(calls,0);assert.equal(reserves,0);
   }finally{globalThis.fetch=original;}
 });

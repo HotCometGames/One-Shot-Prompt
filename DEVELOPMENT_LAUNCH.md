@@ -211,3 +211,76 @@ A local probe of the real Google widget on `http://localhost:5175` reached the
 sign-in modal but the environment could not load Google’s SDK
 (`ERR_EMPTY_RESPONSE`) even after the owner authorized that origin. No real
 login was attempted; repeat only on genuine HTTPS staging when available.
+
+### Restricted Groq staging exercise (adult account only)
+
+Groq's age requirements apply to the service and its end users. Groq is **not**
+a public generation option here. No minor, guest, alternate account, proxy,
+or shared account can use it. The adult account owner must personally sign in
+and perform this private test; they control the free Groq project and key.
+No secret or tester identity is committed. Keep the normal Pages URL in demo
+mode. The test entry is the same isolated staging Pages site with
+`?adult-test=1` appended, e.g.
+`https://one-shot-prompt-staging.pages.dev/?adult-test=1#today`.
+The query parameter grants no access: the Worker verifies Supabase Auth,
+the exact allowlisted adult user UUID, their active account status, the
+specific scheduled challenge UUID, and the short UTC expiration.
+
+Before enabling anything, verify the adult's distinct account and active status
+without collecting credentials or age documents. Owner should set these
+private Worker bindings (not Git, not browser):
+- `GROQ_TESTER_USER_ID`: canonical lowercase Auth UUID of that verified adult only.
+- `GROQ_TEST_CHALLENGE_ID`: canonical lowercase UUID of the one explicit private test challenge.
+- `GROQ_TEST_EXPIRES_AT`: UTC `YYYY-MM-DDTHH:MM:SSZ`, at most 60 minutes ahead.
+- `GROQ_API_KEY`: adult-managed isolated Free project key, stored as encrypted Worker secret.
+- Keep `DAILY_GENERATION_LIMIT=10`, `GROQ_DAILY_REQUEST_LIMIT=10`,
+  `GROQ_DAILY_TOKEN_LIMIT=40000`, `GROQ_WINDOW_REQUEST_LIMIT=4`,
+  `GROQ_WINDOW_TOKEN_LIMIT=6500` or lower. Confirm account/project free caps
+  and no billing upgrade independently. Only the pinned production
+  `openai/gpt-oss-120b` model is approved in this project.
+- After verified deployment and explicit owner authorization for the test
+  window, set `GROQ_ENABLED=true`, `GENERATION_ENABLED=true`,
+  `GROQ_FREE_PLAN_CONFIRMED=true` for the isolated API Worker only.
+  Git-managed settings remain false by default.
+
+Suggested reviewed seed (do not execute until separately approved; ensure no
+other active challenge first). Replace time values with explicit UTC values
+covering the planned short test; capture the generated challenge UUID:
+```sql
+begin;
+lock table public.challenges in exclusive mode;
+do $$ begin
+  if exists (select 1 from public.challenges where status='scheduled'
+    and starts_at<now()+interval '31 minutes' and ends_at>now()) then
+    raise exception 'Overlapping challenge; cancel or wait before private test';
+  end if;
+end $$;
+with m as (
+  insert into public.model_configs(provider,model_name,model_revision,
+    system_prompt_version,max_input_characters,max_output_tokens,
+    max_html_bytes,max_generation_seconds)
+  values ('groq','openai/gpt-oss-120b','provider-managed','html-v1',
+    700,3000,32768,30)
+  returning id
+)
+insert into public.challenges(challenge_number,title,description,starts_at,
+  ends_at,voting_ends_at,model_config_id,status)
+select coalesce((select max(challenge_number) from public.challenges),0)+1,
+  'Private adult staging test','Build a small self-contained interactive game.',
+  now(),now()+interval '30 minutes',now()+interval '31 minutes',id,'scheduled'
+from m returning id,starts_at,ends_at;
+commit;
+```
+Challenge metadata is not a secret; real generation readiness is only exposed
+to the allowlisted authenticated adult. Verify anonymous /health is false,
+anonymous /challenge is null, a non-allowlisted account receives no challenge,
+and direct /generate is denied before any reservation or provider call. Adult
+runs one non-personal prompt in the browser, checks the isolated sandboxed
+preview and optional private draft. Project creation/publication is forbidden
+for Groq test output, even for the adult. Inspect usage counts and D1 integrity
+without sharing the generated output. Confirm duplicate requests cannot
+consume a second shot. Disable all three enable flags after the test, remove
+the allowlist/challenge/expiry bindings, revoke the test key if no longer
+needed, and cancel the scheduled challenge if still active. Preserve budget
+ledger; follow the existing private-object cleanup policy. Never leave a
+public Groq test enabled or activate production.

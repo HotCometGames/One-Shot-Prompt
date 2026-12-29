@@ -108,8 +108,13 @@ function groqLimits(env) {
   if (!dailyRequests || !dailyTokens || !windowRequests || !windowTokens) return null;
   return { dailyRequests, dailyTokens, windowRequests, windowTokens };
 }
+var uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+function groqTestWindow(env, now = Date.now()) {
+  const end = Date.parse(env.GROQ_TEST_EXPIRES_AT || "");
+  return uuid.test(env.GROQ_TESTER_USER_ID || "") && uuid.test(env.GROQ_TEST_CHALLENGE_ID || "") && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(env.GROQ_TEST_EXPIRES_AT || "") && Number.isFinite(end) && end > now && end - now <= 36e5;
+}
 function groqReady(env) {
-  return baseGenerationReady(env) && dailyCap(env) <= 40 && env.GROQ_ENABLED === "true" && env.GROQ_FREE_PLAN_CONFIRMED === "true" && typeof env.GROQ_API_KEY === "string" && env.GROQ_API_KEY.length >= 20 && !!groqLimits(env);
+  return groqTestWindow(env) && baseGenerationReady(env) && dailyCap(env) <= 40 && env.GROQ_ENABLED === "true" && env.GROQ_FREE_PLAN_CONFIRMED === "true" && typeof env.GROQ_API_KEY === "string" && env.GROQ_API_KEY.length >= 20 && !!groqLimits(env);
 }
 function eligibleGroqConfig(config) {
   return config?.provider === "groq" && models.has(config.model_name) && config.model_revision === "provider-managed" && config.system_prompt_version === SYSTEM_PROMPT_VERSION && bounded(config.max_output_tokens, 1, 4e3) > 0 && bounded(config.max_html_bytes, 1, 32768) > 0 && bounded(config.max_generation_seconds, 1, 60) > 0;
@@ -148,7 +153,7 @@ async function boundedJson(response, max = 131072) {
 }
 async function executeGroq({ env, config, prepared, dispatchBefore, fetcher = fetch, clock = Date.now }) {
   const timeLeft = Date.parse(dispatchBefore) - clock();
-  if (!groqReady(env) || !eligibleGroqConfig(config) || !Number.isFinite(timeLeft) || timeLeft <= 0 || timeLeft > 16e3)
+  if (!groqReady(env) || config?.model_name !== "openai/gpt-oss-120b" || !eligibleGroqConfig(config) || !Number.isFinite(timeLeft) || timeLeft <= 0 || timeLeft > 16e3)
     return { outcome: "failed", reason: "stale" };
   const controller = new AbortController(), timeout = Math.min(config.max_generation_seconds * 1e3, 25e3), started = clock();
   const timer = setTimeout(() => controller.abort(), timeout);
@@ -197,7 +202,7 @@ async function executeGroq({ env, config, prepared, dispatchBefore, fetcher = fe
 // backend/worker.mjs
 var generationReady = (env) => enabled(env) || groqReady(env);
 var pinnedHfReady = (env, c) => enabled(env) && c?.provider === "huggingface" && c.model_name === env.HF_MODEL_NAME && c.model_revision === env.HF_MODEL_REVISION && /^[a-f0-9]{40}$/.test(c.model_revision || "") && c.system_prompt_version === "html-v1" && c.max_output_tokens >= 1 && c.max_output_tokens <= 4e3 && c.max_html_bytes >= 1 && c.max_html_bytes <= 32768 && c.max_generation_seconds >= 1 && c.max_generation_seconds <= 80;
-var pinnedReady = (env, c) => c?.provider === "groq" ? groqReady(env) && eligibleGroqConfig(c) : pinnedHfReady(env, c);
+var pinnedReady = (env, c) => c?.provider === "groq" ? groqReady(env) && c.model_name === "openai/gpt-oss-120b" && eligibleGroqConfig(c) : pinnedHfReady(env, c);
 var encoder = new TextEncoder();
 var hex2 = (data) => Array.from(new Uint8Array(data), (n) => n.toString(16).padStart(2, "0")).join("");
 var sha256 = async (value) => hex2(await crypto.subtle.digest("SHA-256", typeof value === "string" ? encoder.encode(value) : value));
@@ -213,7 +218,7 @@ var HttpError = class extends Error {
 var bad = (status, message) => {
   throw new HttpError(status, message);
 };
-var uuid = (value) => typeof value === "string" && UUID.test(value) ? value : bad(400, "Invalid identifier.");
+var uuid2 = (value) => typeof value === "string" && UUID.test(value) ? value : bad(400, "Invalid identifier.");
 var int = (value, fallback, max) => value == null ? fallback : /^[0-9]+$/.test(String(value)) ? Math.min(Number(value), max) : bad(400, "Invalid pagination.");
 var json = (data, status = 200, headers = {}) => new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", ...headers } });
 var safeProject = ({ id, slug, challenge_id, title, description, visibility, moderation_status, published_at }) => ({ id, slug, challengeId: challenge_id, title, description, visibility, moderationStatus: moderation_status, publishedAt: published_at });
@@ -321,7 +326,7 @@ async function body(request, maxBytes = 8192) {
   }
 }
 async function dailyModel(db, challengeId) {
-  const [c] = await db.rows("challenges", { select: "title,description,model_configs(provider,model_name,model_revision,system_prompt_version,max_input_characters,max_output_tokens,max_html_bytes,max_generation_seconds)", id: "eq." + uuid(challengeId), limit: "1" });
+  const [c] = await db.rows("challenges", { select: "title,description,model_configs(provider,model_name,model_revision,system_prompt_version,max_input_characters,max_output_tokens,max_html_bytes,max_generation_seconds)", id: "eq." + uuid2(challengeId), limit: "1" });
   return c || null;
 }
 async function verifiedStorage(env, attemptId, html, max) {
@@ -341,7 +346,7 @@ async function verifiedStorage(env, attemptId, html, max) {
 }
 async function handle(request, env) {
   const url = new URL(request.url), path = url.pathname.replace(/\/$/, "") || "/", method = request.method;
-  if (path === "/health" && method === "GET") return json({ ok: true, mode: generationReady(env) ? "live" : "foundation", generationEnabled: generationReady(env) });
+  if (path === "/health" && method === "GET") return json({ ok: true, mode: enabled(env) ? "live" : "foundation", generationEnabled: enabled(env) });
   const db = service(env);
   if (env.CONTENT_ORIGIN && url.origin === env.CONTENT_ORIGIN) {
     const m = /^\/html\/([a-f0-9-]{32,36})$/i.exec(path);
@@ -364,7 +369,7 @@ async function handle(request, env) {
     } catch {
       bad(401, "Invalid or expired generation ticket.");
     }
-    const [attempt] = await db.rows("attempts", { select: "id,status,challenge_id,prompt_hash,result_hash,result_storage_key,result_size_bytes", id: "eq." + uuid(ticket.attemptId), limit: "1" });
+    const [attempt] = await db.rows("attempts", { select: "id,status,challenge_id,prompt_hash,result_hash,result_storage_key,result_size_bytes", id: "eq." + uuid2(ticket.attemptId), limit: "1" });
     if (!attempt || attempt.prompt_hash !== ticket.promptHash) bad(403, "Generation ticket does not match attempt.");
     const challenge = await dailyModel(db, attempt.challenge_id);
     if (!pinnedHfReady(env, challenge?.model_configs)) bad(503, "Pinned Hugging Face model unavailable.");
@@ -393,6 +398,20 @@ async function handle(request, env) {
   if (authorization && !authorization.startsWith("Bearer ")) bad(401, "Invalid authorization.");
   const user = await db.user(authorization?.slice(7));
   const requireUser = () => user || bad(401, "Sign in required.");
+  const adultTester = async (challengeId) => {
+    if (!groqTestWindow(env) || !user || user !== env.GROQ_TESTER_USER_ID || challengeId !== env.GROQ_TEST_CHALLENGE_ID) return false;
+    const [account] = await db.rows("account_controls", { select: "account_status", user_id: "eq." + user, limit: "1" });
+    return account?.account_status === "active";
+  };
+  const requireGroqTester = async (challengeId) => {
+    if (!await adultTester(challengeId)) bad(403, "This private staging test is not available to this account.");
+  };
+  const enforcePrivateTest = async (challengeId) => {
+    const model = await dailyModel(db, challengeId);
+    if (!model?.model_configs?.provider) bad(404, "Challenge unavailable.");
+    if (model.model_configs.provider === "groq") await requireGroqTester(challengeId);
+    return model;
+  };
   const identity = async () => {
     if (user) return { p_user: user, p_guest: null };
     const guest = await guestIdentity(request, db, env);
@@ -403,6 +422,7 @@ async function handle(request, env) {
     const [c] = await db.rpc("current_challenge");
     if (!c) return json(null);
     const daily = await dailyModel(db, c.id), config = daily?.model_configs;
+    if (config?.provider === "groq" && !await adultTester(c.id)) return json(null);
     return json({ id: c.id, number: c.challenge_number, title: c.title, description: c.description, startsAt: c.starts_at, endsAt: c.ends_at, votingEndsAt: c.voting_ends_at, promptLimit: c.prompt_limit, provider: config?.provider ?? null, model: config?.model_name ?? null, generationEnabled: Boolean(pinnedReady(env, config)) });
   }
   if (method === "GET" && path === "/session") {
@@ -416,25 +436,28 @@ async function handle(request, env) {
     return json(await issueGuest(db, env), 201);
   }
   if (method === "GET" && path === "/attempt") {
-    const args = await identity();
-    return json(safeAttempt(await db.rpc("get_attempt", { ...args, p_challenge: uuid(url.searchParams.get("challengeId")) })));
+    const args = await identity(), challengeId = uuid2(url.searchParams.get("challengeId"));
+    await enforcePrivateTest(challengeId);
+    return json(safeAttempt(await db.rpc("get_attempt", { ...args, p_challenge: challengeId })));
   }
   if (method === "POST" && path === "/generate") {
     if (!generationReady(env)) bad(503, "Real AI generation is not connected yet.");
-    await limit(request, env, "generation");
-    const data = await body(request), challengeId = uuid(data.challengeId), args = await identity();
+    const data = await body(request), challengeId = uuid2(data.challengeId);
     const [challenge] = await db.rpc("current_challenge");
     if (!challenge || challenge.id !== challengeId) bad(409, "This challenge is closed.");
     if (typeof data.prompt !== "string" || !data.prompt.trim() || [...data.prompt].length > challenge.prompt_limit) bad(400, "Enter a valid prompt.");
     const model = await dailyModel(db, challengeId), config = model?.model_configs;
     if (!pinnedReady(env, config)) bad(503, "The pinned daily model is not configured. No attempt consumed.");
-    const hash = await sha256(data.prompt);
+    if (config.provider === "groq") await requireGroqTester(challengeId);
+    await limit(request, env, "generation");
+    const args = await identity(), hash = await sha256(data.prompt);
     const reserve = { ...args, p_challenge: challengeId, p_prompt_hash: hash, p_prompt_length: [...data.prompt].length, p_daily_cap: dailyCap(env) };
     if (config.provider === "huggingface") {
       const attempt2 = await db.rpc("reserve_attempt_with_quota", reserve);
       return json({ provider: "huggingface", attempt: safeAttempt(attempt2), ticket: await issueTicket(attempt2.id, hash, env.GUEST_SIGNING_SECRET), spaceOrigin: env.HF_SPACE_ORIGIN }, 201);
     }
     if (config.provider !== "groq") bad(503, "The pinned daily model is unavailable. No attempt consumed.");
+    if (!args.p_user || args.p_guest) bad(403, "Private adult test only.");
     const limits = groqLimits(env);
     let prepared;
     try {
@@ -471,7 +494,8 @@ async function handle(request, env) {
   }
   if (method === "GET" && path === "/attempt/preview") {
     if (!env.HTML_BUCKET) bad(503, "Storage unavailable.");
-    const args = await identity(), challenge = uuid(url.searchParams.get("challengeId"));
+    const args = await identity(), challenge = uuid2(url.searchParams.get("challengeId"));
+    await enforcePrivateTest(challenge);
     const filter = args.p_user ? { user_id: "eq." + args.p_user } : { guest_session_id: "eq." + args.p_guest, user_id: "is.null", expires_at: "gt." + (/* @__PURE__ */ new Date()).toISOString() };
     const [a] = await db.rows("attempts", { select: "result_storage_key,result_hash,result_size_bytes", challenge_id: "eq." + challenge, status: "eq.completed", ...filter, limit: "1" });
     if (!a) bad(404, "Preview unavailable.");
@@ -486,19 +510,25 @@ async function handle(request, env) {
     await limit(request, env, "write");
     const data = await body(request), guest = await guestIdentity(request, db, env);
     if (!guest) bad(401, "Original guest token required.");
-    return json(await db.rpc("claim_guest", { p_user: user, p_guest: guest.id, p_challenge: uuid(data.challengeId) }));
+    const challenge = uuid2(data.challengeId), model = await dailyModel(db, challenge);
+    if (model?.model_configs?.provider === "groq") bad(403, "Guest claims are unavailable for private tests.");
+    return json(await db.rpc("claim_guest", { p_user: user, p_guest: guest.id, p_challenge: challenge }));
   }
   if (method === "POST" && path === "/draft") {
     await limit(request, env, "write");
     const data = await body(request), args = await identity();
     if (typeof data.title !== "string" || typeof data.description !== "string" || !Array.isArray(data.tags) || data.tags.length > 5 || data.tags.some((t) => typeof t !== "string" || t.length > 100)) bad(400, "Invalid metadata.");
-    return json(safeAttempt(await db.rpc("save_draft", { ...args, p_challenge: uuid(data.challengeId), p_title: data.title, p_description: data.description, p_tags: data.tags })));
+    const challenge = uuid2(data.challengeId);
+    await enforcePrivateTest(challenge);
+    return json(safeAttempt(await db.rpc("save_draft", { ...args, p_challenge: challenge, p_title: data.title, p_description: data.description, p_tags: data.tags })));
   }
   if (method === "POST" && path === "/project/save") {
     requireUser();
     await limit(request, env, "write");
     if (!env.HTML_BUCKET) bad(503, "Durable HTML storage is not connected.");
-    const data = await body(request), challenge = uuid(data.challengeId);
+    const data = await body(request), challenge = uuid2(data.challengeId);
+    const model = await dailyModel(db, challenge);
+    if (!model || model.model_configs?.provider === "groq") bad(403, "Private test results cannot be submitted or published.");
     const [a] = await db.rows("attempts", { select: "id,result_storage_key,result_hash,result_size_bytes", user_id: "eq." + user, challenge_id: "eq." + challenge, status: "eq.completed", limit: "1" });
     if (!a) bad(409, "No completed result.");
     const obj = await env.HTML_BUCKET.get(a.result_storage_key);
@@ -510,12 +540,16 @@ async function handle(request, env) {
     await limit(request, env, "write");
     if (!env.CONTENT_ORIGIN || !env.HTML_BUCKET) bad(503, "Publishing is not enabled.");
     const data = await body(request);
-    return json(safeProject(await db.rpc("publish_project", { p_user: user, p_project: uuid(data.projectId) })));
+    const projectId = uuid2(data.projectId), [project] = await db.rows("projects", { select: "challenge_id", id: "eq." + projectId, user_id: "eq." + user, limit: "1" });
+    if (!project) bad(404, "Project unavailable.");
+    const model = await dailyModel(db, project.challenge_id);
+    if (!model || model.model_configs?.provider === "groq") bad(403, "Private test results cannot be published.");
+    return json(safeProject(await db.rpc("publish_project", { p_user: user, p_project: projectId })));
   }
   if (method === "GET" && path === "/projects") {
     const sort = url.searchParams.get("sort") || "recent", challenge = url.searchParams.get("challengeId");
     if (!["recent", "trending", "daily", "all-time"].includes(sort)) bad(400, "Invalid sort.");
-    return json(await db.rpc("explore_projects", { p_user: user, p_sort: sort, p_tag: url.searchParams.get("tag"), p_challenge: challenge ? uuid(challenge) : null, p_limit: int(url.searchParams.get("limit"), 20, 50), p_offset: int(url.searchParams.get("offset"), 0, 1e4) }));
+    return json(await db.rpc("explore_projects", { p_user: user, p_sort: sort, p_tag: url.searchParams.get("tag"), p_challenge: challenge ? uuid2(challenge) : null, p_limit: int(url.searchParams.get("limit"), 20, 50), p_offset: int(url.searchParams.get("offset"), 0, 1e4) }));
   }
   if (method === "GET" && path === "/project") {
     const slug = url.searchParams.get("id");
@@ -529,14 +563,14 @@ async function handle(request, env) {
     await limit(request, env, "write");
     const data = await body(request);
     if (typeof data.liked !== "boolean") bad(400, "liked must be boolean.");
-    return json(await db.rpc("set_vote", { p_user: user, p_project: uuid(data.projectId), p_liked: data.liked }));
+    return json(await db.rpc("set_vote", { p_user: user, p_project: uuid2(data.projectId), p_liked: data.liked }));
   }
   if (method === "POST" && path === "/play") {
     await limit(request, env, "play");
     const data = await body(request), args = await identity();
     await hmac(env);
     const visitor = await sha256(env.GUEST_SIGNING_SECRET + ":play:" + (/* @__PURE__ */ new Date()).toISOString().slice(0, 10) + ":" + (args.p_user || args.p_guest));
-    return json({ counted: await db.rpc("record_play", { p_project: uuid(data.projectId), p_visitor_hash: visitor }) });
+    return json({ counted: await db.rpc("record_play", { p_project: uuid2(data.projectId), p_visitor_hash: visitor }) });
   }
   if (method === "GET" && path === "/profile") {
     requireUser();
@@ -566,7 +600,7 @@ async function handle(request, env) {
     }
     if (method === "GET" && path === "/moderation/preview") {
       if (!env.HTML_BUCKET) bad(503, "Storage unavailable.");
-      const [p] = await db.rows("projects", { select: "id,title,description,html_storage_key,html_hash,html_size_bytes", id: "eq." + uuid(url.searchParams.get("projectId")), limit: "1" });
+      const [p] = await db.rows("projects", { select: "id,title,description,html_storage_key,html_hash,html_size_bytes", id: "eq." + uuid2(url.searchParams.get("projectId")), limit: "1" });
       if (!p) bad(404, "Project unavailable.");
       const obj = await env.HTML_BUCKET.get(p.html_storage_key);
       if (!obj || obj.size !== p.html_size_bytes) bad(404, "Project unavailable.");
@@ -577,7 +611,7 @@ async function handle(request, env) {
     }
     if (method === "POST" && path === "/moderation/decision") {
       await limit(request, env, "write");
-      const data = await body(request), id = uuid(data.projectId);
+      const data = await body(request), id = uuid2(data.projectId);
       if (!["approved", "rejected"].includes(data.status)) bad(400, "Choose an explicit moderation decision.");
       const review = data.review;
       if (!review || review.projectId !== id || typeof review.title !== "string" || typeof review.description !== "string" || typeof review.htmlHash !== "string" || !/^[a-f0-9]{64}$/.test(review.htmlHash) || !Array.isArray(review.tags) || review.tags.length > 5 || review.tags.some((t) => typeof t !== "string")) bad(400, "Open the project preview before deciding.");
@@ -597,13 +631,13 @@ async function handle(request, env) {
     await limit(request, env, "write");
     const data = await body(request);
     if (typeof data.reason !== "string" || !data.reason.trim() || data.reason.length > 500) bad(400, "Invalid report.");
-    return json({ id: await db.rpc("report_project", { p_user: user, p_project: uuid(data.projectId), p_reason: data.reason }) });
+    return json({ id: await db.rpc("report_project", { p_user: user, p_project: uuid2(data.projectId), p_reason: data.reason }) });
   }
   if (method === "POST" && path === "/project/delete") {
     requireUser();
     await limit(request, env, "write");
     const data = await body(request);
-    return json({ deleted: await db.rpc("delete_project", { p_user: user, p_project: uuid(data.projectId) }) });
+    return json({ deleted: await db.rpc("delete_project", { p_user: user, p_project: uuid2(data.projectId) }) });
   }
   if (method === "POST" && path === "/account/delete") {
     bad(503, "Account deletion workflow is not connected yet.");

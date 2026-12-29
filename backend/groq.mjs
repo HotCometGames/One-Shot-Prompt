@@ -15,8 +15,15 @@ export function groqLimits(env){
   if(!dailyRequests||!dailyTokens||!windowRequests||!windowTokens)return null;
   return {dailyRequests,dailyTokens,windowRequests,windowTokens};
 }
+const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+export function groqTestWindow(env,now=Date.now()){
+  const end=Date.parse(env.GROQ_TEST_EXPIRES_AT||'');
+  return uuid.test(env.GROQ_TESTER_USER_ID||'')&&uuid.test(env.GROQ_TEST_CHALLENGE_ID||'')
+    &&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(env.GROQ_TEST_EXPIRES_AT||'')
+    &&Number.isFinite(end)&&end>now&&end-now<=3600000;
+}
 export function groqReady(env){
-  return baseGenerationReady(env)&&dailyCap(env)<=40&&env.GROQ_ENABLED==='true'
+  return groqTestWindow(env)&&baseGenerationReady(env)&&dailyCap(env)<=40&&env.GROQ_ENABLED==='true'
     &&env.GROQ_FREE_PLAN_CONFIRMED==='true'&&typeof env.GROQ_API_KEY==='string'&&env.GROQ_API_KEY.length>=20&&!!groqLimits(env);
 }
 export function eligibleGroqConfig(config){
@@ -52,7 +59,7 @@ async function boundedJson(response,max=131072){
 export async function executeGroq({env,config,prepared,dispatchBefore,fetcher=fetch,clock=Date.now}){
   const timeLeft=Date.parse(dispatchBefore)-clock();
   // Never dispatch a stale reservation or retry an ambiguous request.
-  if(!groqReady(env)||!eligibleGroqConfig(config)||!Number.isFinite(timeLeft)||timeLeft<=0||timeLeft>16000)
+  if(!groqReady(env)||config?.model_name!=='openai/gpt-oss-120b'||!eligibleGroqConfig(config)||!Number.isFinite(timeLeft)||timeLeft<=0||timeLeft>16000)
     return {outcome:'failed',reason:'stale'};
   const controller=new AbortController(),timeout=Math.min(config.max_generation_seconds*1000,25000),started=clock();
   const timer=setTimeout(()=>controller.abort(),timeout);

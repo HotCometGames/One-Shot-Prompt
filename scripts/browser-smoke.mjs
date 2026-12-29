@@ -172,5 +172,54 @@ try{
     assert.equal(hfCalled,provider==='huggingface');
     assert.equal(liveErrors.length,0,liveErrors.join('\n'));
     console.log('PASS desktop live-mode '+provider+' generation, claim, moderation and voting with mocked external services including manual moderator review');
+    await livePage.close();
+    const adult=await browser.newPage({viewport:{width:390,height:844}}),adultErrors=[];
+    adult.on('pageerror',e=>adultErrors.push(e.message));
+    let adultIdentity='minor',adultComplete=false,adultDraft=false,adultProviderCalls=0;
+    await adult.route('**/src/generated/supabase-client.js',route=>route.fulfill({contentType:'text/javascript',body:`
+      export const supabase={getVerifiedAccount:async()=>window.__signedIn?{id:'test-user',username:'adult_test'}:null,observeAccount(){},accessToken:async()=>window.__signedIn?'user-token':null,signInWithGoogleIdToken:async()=>{window.__signedIn=true;},signOut:async()=>{window.__signedIn=false;}};`}));
+    await adult.route('https://accounts.google.com/gsi/client',route=>route.fulfill({contentType:'application/javascript',body:`window.google={accounts:{id:{initialize(o){this.opts=o;},renderButton(el){const b=document.createElement('button');b.textContent='Continue with Google';b.onclick=()=>this.opts.callback({credential:'test-id-token'});el.append(b)}}}};`}));
+    await adult.route('https://one-shot-prompt-staging-api.hotcometgames.workers.dev/**',async route=>{
+      const req=route.request(),u=new URL(req.url()),data=req.postDataJSON?.(),authorized=adultIdentity==='adult'&&req.headers().authorization==='Bearer user-token';
+      if(req.method()==='OPTIONS')return route.fulfill({status:204,headers:cors});
+      let out;
+      switch(u.pathname){
+        case '/health':out={generationEnabled:false};break;
+        case '/challenge':out=authorized?{id:cid,number:1,title:'Private test challenge',description:'Build something tiny',promptLimit:700,provider:'groq',model:'openai/gpt-oss-120b',generationEnabled:true,startsAt:'2026-12-29T00:00:00Z',endsAt:'2099-12-30T00:00:00Z'}:null;break;
+        case '/session':out={id:'test-user',username:'adult_test'};break;
+        case '/projects':out=[];break;
+        case '/attempt':assert.ok(authorized);out=adultComplete?{id:cid,challengeId:cid,status:'completed',claimed:true,title:adultDraft?'Tiny game':'',description:adultDraft?'Private draft':'',tags:[]}:null;break;
+        case '/generate':assert.ok(authorized);adultProviderCalls++;adultComplete=true;out={provider:'groq',attempt:{id:cid,challengeId:cid,status:'completed'}};break;
+        case '/attempt/preview':assert.ok(authorized);out={html:'<html><body>Private test output</body></html>'};break;
+        case '/draft':assert.ok(authorized);adultDraft=true;out={id:cid,challengeId:cid,status:'completed',claimed:true,title:data.title,description:data.description,tags:[]};break;
+        default:throw Error('Unexpected adult-only browser route '+u.pathname);
+      }
+      return route.fulfill({json:out,headers:cors});
+    });
+    await adult.goto(base+'?adult-test=1');
+    await adult.getByRole('heading',{name:'Private staging test'}).waitFor();
+    assert.equal(await adult.getByRole('button',{name:'START PROMPT'}).count(),0);
+    await adult.getByRole('button',{name:'Sign in with Google'}).click();
+    await adult.getByRole('button',{name:'Continue with Google'}).click();
+    await adult.getByRole('button',{name:'Refresh access'}).waitFor();
+    assert.equal(await adult.getByRole('button',{name:'START PROMPT'}).count(),0);
+    assert.equal(adultProviderCalls,0);
+    adultIdentity='adult';
+    await adult.getByRole('button',{name:'Refresh access'}).click();
+    await adult.getByRole('button',{name:'START PROMPT'}).click();
+    await adult.locator('#prompt').fill('Make a simple game.');
+    await adult.getByRole('button',{name:'Send prompt'}).click();
+    await adult.getByRole('button',{name:'Take my shot'}).click();
+    await adult.getByText('Verified AI-generated result · Adult-only private test, not a public entry.').waitFor();
+    assert.equal(await adult.locator('iframe.preview').getAttribute('sandbox'),'allow-scripts');
+    await adult.locator('[name="title"]').fill('Tiny game');
+    await adult.locator('textarea[name="description"]').fill('Private draft');
+    await adult.getByRole('button',{name:'Save private test draft'}).click();
+    await adult.getByText('Private test draft saved.').waitFor();
+    assert.equal(await adult.getByRole('button',{name:'Submit for review / publish'}).count(),0);
+    assert.equal(adultProviderCalls,1);assert.ok(adultDraft);
+    assert.equal(adultErrors.length,0,adultErrors.join('\n'));
+    console.log('PASS private adult test entry: locked guest and unrelated user, adult-only generation, sandboxed preview and private draft, no publish');
+
   }finally{await browser.close();}
 }finally{server.kill();}

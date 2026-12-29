@@ -4,7 +4,8 @@ import { GAME_CONFIG } from './game-config.js';
 import { createLiveService } from './live-services.js';
 import { mountGoogleButton } from './google-signin.js';
 let api=demoApi;
-const live=GAME_CONFIG.mode==='live';
+const privateTest=GAME_CONFIG.mode==='demo'&&new URL(location.href).searchParams.get('adult-test')==='1';
+const live=GAME_CONFIG.mode==='live'||privateTest;
 import { safeReturnHash } from './auth-account.js';
 import { agents, agentScreen, agentRoom, animateRoom, paintAgents, fitPromptWordmark } from './agents.js?v=pixel-logo-3';
 import { paintArcadeTitles, fitArcadeTitles } from './arcade-title.js?v=native-1';
@@ -22,7 +23,7 @@ function updateAccountButton(){
   accountButton.title=username?'@'+username:realAccount?'My account':'Sign in';
 }
 function setAccount(account,status='ready'){
-  if(account?.id!==realAccount?.id){state.review=null;if(dialog.open&&dc.querySelector('[data-account-editor]'))closeModal();}
+  if(account?.id!==realAccount?.id){state.review=null;if(privateTest){state.challenge=null;state.attempt=null;state.started=false;generationReady=false;}if(dialog.open&&dc.querySelector('[data-account-editor]'))closeModal();}
   const changed=JSON.stringify(realAccount)!==JSON.stringify(account)||authStatus!==status;
   realAccount=account;authStatus=status;updateAccountButton();
   if(account&&needsUsername(account.username)&&route().tab!=='profile')location.hash='profile';
@@ -71,7 +72,7 @@ async function beginGoogleSignIn(){
             else if(result?.status==='claimed')toast('Your creation is saved to your account.');
           }catch(err){toast(err.message);}
         }else toast('Signed in.');
-        closeModal();await render();
+        closeModal();if(privateTest)await startGame();else await render();
       },
       onError:()=>{toast('Google sign-in did not finish. Reopen the login menu to retry.');}
     });
@@ -127,7 +128,8 @@ function table(list, expanded, type){return `<div class="leaderboard"><div class
 function shell(title, body, extra=''){return `<div class="page"><div class="page-heading"><div><h1>${title}</h1>${extra}</div></div>${body}</div>`}
 function today(){
   const c=state.challenge,a=state.attempt;
-  if(live&&!c)return shell('Daily prompt','<p>No daily challenge is scheduled yet. Check back soon.</p><button class="button outline" data-retry>Refresh</button>');
+  if(privateTest&&!c)return shell('Private staging test','<p>Only the designated adult account can access this temporary test. The public game remains in demo mode.</p>'+(!realAccount?'<button class="button primary" data-demo-signin>Sign in with Google ▸</button>':'<button class="button outline" data-retry>Refresh access</button>'));
+  if(live&&!c)return shell('Daily prompt' ,'<p>No daily challenge is scheduled yet. Check back soon.</p><button class="button outline" data-retry>Refresh</button>');
   if(live&&a&&['failed','expired'].includes(a.status))return shell('Shot closed','<p>This attempt did not produce a verified result. No second ranked attempt is available today.</p><button class="button outline" data-retry>Check status</button>');
   if(live&&!generationReady&&!a)return shell('Daily prompt','<p>Real generation is not enabled yet. No shot will be consumed.</p><button class="button outline" data-retry>Refresh</button>');
   if(!state.started) return `<div class="today-page is-idle">${agentRoom('idle', '<h1 class="landing-wordmark"><span class="sr-only">ONE SHOT PROMPT</span><canvas class="pixel-wordmark" width="161" height="16" data-prompt-wordmark aria-hidden="true"></canvas><canvas width="24" height="24" data-prompt-mascot aria-hidden="true"></canvas></h1><button class="button primary room-start" data-start>START PROMPT <span aria-hidden="true">▸▸</span></button>')}</div>`;
@@ -139,7 +141,7 @@ function today(){
     return `<div class="today-page is-active">${agentRoom(mode,floating+composer)}</div>`;
   }
   let body;
-  body=`<section class="workbench result-panel"><div class="result-header"><div><span class="eyebrow success">▰ INFERENCE COMPLETE</span><h2>YOUR PROJECT</h2><div class="result-metrics"><span>RUN: 01/01</span><span class="rarity">STATUS: COMPLETE</span></div></div><div class="row"><button class="button outline small" data-restart>↻ Restart</button><button class="button outline small" data-fullscreen>⛶ Fullscreen</button></div></div><iframe class="preview" title="Your project" sandbox="allow-scripts" allowfullscreen></iframe><p class="muted demo-note">${live?'Verified AI-generated result · Your preview is private until approved and published.':'Demo result · A prebuilt interactive example, not an AI-generated response.'}</p><form id="metadata" class="metadata"><h3>Make it yours.</h3><label>Project title<input name="title" maxlength="60" placeholder="Give your project a name" required value="${esc(a.title)}" ${a.publishedId?'readonly':''}></label><label>Description<textarea name="description" maxlength="240" rows="2" placeholder="What did you make?" required ${a.publishedId?'readonly':''}>${esc(a.description)}</textarea></label><label>Tags <span class="muted">(optional, separated by commas)</span><input name="tags" placeholder="game, physics, fun" value="${esc(a.tags.join(', '))}" ${a.publishedId?'readonly':''}></label>${a.publishedId?`<div class="save-panel"><strong>${live?'Published publicly.':'Published in this browser.'}</strong><button type="button" class="button primary" data-share="${esc(a.publishedId)}">Share project ↗</button><button type="button" class="button outline" data-open="${esc(a.publishedId)}">View project</button></div>`:state.session&&a.claimed?`<button class="button primary" type="submit">${live?'Submit for review / publish ↗':'Publish project ↗'}</button>`:`<div class="save-panel"><div><strong>Save your creation.</strong><p>${live?'Sign in to claim your creation without losing your shot. You can submit it for review when ready.':'Claim your project and track its rank in your profile. This is a local demo result. Save it to a demo profile on this device; it cannot enter real competition rankings.'}</p></div><button class="button primary" type="submit">${live?'Save to account ↗':'Save to demo profile ↗'}</button><button type="button" class="text-button" data-not-now>Not now</button></div>`}</form></section>`;
+  body=`<section class="workbench result-panel"><div class="result-header"><div><span class="eyebrow success">▰ INFERENCE COMPLETE</span><h2>YOUR PROJECT</h2><div class="result-metrics"><span>RUN: 01/01</span><span class="rarity">STATUS: COMPLETE</span></div></div><div class="row"><button class="button outline small" data-restart>↻ Restart</button><button class="button outline small" data-fullscreen>⛶ Fullscreen</button></div></div><iframe class="preview" title="Your project" sandbox="allow-scripts" allowfullscreen></iframe><p class="muted demo-note">${live?(privateTest?'Verified AI-generated result · Adult-only private test, not a public entry.':'Verified AI-generated result · Your preview is private until approved and published.'):'Demo result · A prebuilt interactive example, not an AI-generated response.'}</p><form id="metadata" class="metadata"><h3>Make it yours.</h3><label>Project title<input name="title" maxlength="60" placeholder="Give your project a name" required value="${esc(a.title)}" ${a.publishedId?'readonly':''}></label><label>Description<textarea name="description" maxlength="240" rows="2" placeholder="What did you make?" required ${a.publishedId?'readonly':''}>${esc(a.description)}</textarea></label><label>Tags <span class="muted">(optional, separated by commas)</span><input name="tags" placeholder="game, physics, fun" value="${esc(a.tags.join(', '))}" ${a.publishedId?'readonly':''}></label>${privateTest?'<button class="button primary" type="submit">Save private test draft ▸</button>':a.publishedId?`<div class="save-panel"><strong>${live?'Published publicly.':'Published in this browser.'}</strong><button type="button" class="button primary" data-share="${esc(a.publishedId)}">Share project ↗</button><button type="button" class="button outline" data-open="${esc(a.publishedId)}">View project</button></div>`:state.session&&a.claimed?`<button class="button primary" type="submit">${live?'Submit for review / publish ↗':'Publish project ↗'}</button>`:`<div class="save-panel"><div><strong>Save your creation.</strong><p>${live?'Sign in to claim your creation without losing your shot. You can submit it for review when ready.':'Claim your project and track its rank in your profile. This is a local demo result. Save it to a demo profile on this device; it cannot enter real competition rankings.'}</p></div><button class="button primary" type="submit">${live?'Save to account ↗':'Save to demo profile ↗'}</button><button type="button" class="text-button" data-not-now>Not now</button></div>`}</form></section>`;
   return `<div class="today-page is-active ${mode==='complete'?'has-result':''}">${agentRoom(mode, `<div class="terminal-zone active-zone">${challenge}${body}</div>`)}</div>`;
 }
 // Explore is intentionally separate from the Today laboratory. The same data service
@@ -240,7 +242,7 @@ async function render(){
       [state.dailyProjects,state.allTimeProjects]=await Promise.all([state.challenge?api.listProjects({sort:'daily',challengeId:state.challenge.id}):[],api.listProjects({sort:'all-time'})]);
     }
     state.attempt=state.challenge?await api.getAttempt(state.challenge.id):null;
-    let html=r.id?await detail(r.id):r.tab==='explore'?explore():r.tab==='profile'?await profile():r.tab==='moderation'?await moderation():today();
+    let html=privateTest&&r.tab!=='profile'&&!state.challenge?today():r.id?await detail(r.id):r.tab==='explore'?explore():r.tab==='profile'?await profile():r.tab==='moderation'?await moderation():today();
     if(myId!==state.renderId)return;
     app.innerHTML=html;
     document.body.classList.toggle('room-page',r.tab==='today'&&!r.id);document.body.classList.toggle('arcade-mode',(r.tab==='explore'||r.tab==='profile')&&!r.id);document.body.classList.toggle('community-page',r.tab==='explore'||r.tab==='profile');
@@ -287,7 +289,7 @@ document.addEventListener('submit',async e=>{if(!app.contains(e.target)&&!dc.con
    }catch(err){if(form.isConnected){error.textContent=err.status===409?'That username is already taken. Choose another.':err.message;button.disabled=false;cancelButtons.forEach(b=>b.disabled=false);}}
    return;
  }
- if(e.target.id==='prompt-form'){if(!state.prompt.trim())return;openModal('<button class="close" data-close aria-label="Close">×</button><h2>Ready to take your shot?</h2><p>This uses your single attempt for today. '+(live?'Pinned model: '+esc(state.challenge.model||'the scheduled model')+' via '+esc(state.challenge.provider==='groq'?'Groq':'Hugging Face')+'. All players use the same settings today. Your prompt goes to the model provider; do not include personal information.':'The demo returns a prebuilt project.')+'</p><button class="button primary wide" data-confirm-generate>Take my shot ↗</button><button class="text-button wide" data-close>Keep editing</button>')}else if(e.target.id==='metadata'){try{state.attempt=await saveMetadata(e.target);if(!state.session||!state.attempt.claimed){signIn('claim')}else{const result=await api.publish(state.challenge.id);toast(live?(result.visibility==='public'?'Project published.':result.moderationStatus==='rejected'?'This project needs changes before it can be approved.':'Saved privately for moderation review.'):'Project published in this browser.');await render()}}catch(err){toast(err.message)}}});
+ if(e.target.id==='prompt-form'){if(!state.prompt.trim())return;openModal('<button class="close" data-close aria-label="Close">×</button><h2>Ready to take your shot?</h2><p>This uses your single attempt for today. '+(live?'Pinned model: '+esc(state.challenge.model||'the scheduled model')+' via '+esc(state.challenge.provider==='groq'?'Groq':'Hugging Face')+'. All players use the same settings today. Your prompt goes to the model provider; do not include personal information.':'The demo returns a prebuilt project.')+'</p><button class="button primary wide" data-confirm-generate>Take my shot ↗</button><button class="text-button wide" data-close>Keep editing</button>')}else if(e.target.id==='metadata'){try{state.attempt=await saveMetadata(e.target);if(privateTest){toast('Private test draft saved.');await render();return;}if(!state.session||!state.attempt.claimed){signIn('claim')}else{const result=await api.publish(state.challenge.id);toast(live?(result.visibility==='public'?'Project published.':result.moderationStatus==='rejected'?'This project needs changes before it can be approved.':'Saved privately for moderation review.'):'Project published in this browser.');await render()}}catch(err){toast(err.message)}}});
 accountButton.addEventListener('click',()=>realAccount||(!realAuth&&state.session)?navigate('profile'):signIn());
 document.addEventListener('click',async e=>{
  if(e.target.closest('[data-menu-nav]'))closeModal();
@@ -305,7 +307,7 @@ document.addEventListener('click',async e=>{
   else if(b.hasAttribute('data-retry')){await startGame();}
   else if(b.hasAttribute('data-real-signout')){
     b.disabled=true;
-    try{await realAuth.signOut();setAccount(null);toast('Signed out of Google account.');await render()}
+    try{await realAuth.signOut();setAccount(null);toast('Signed out of Google account.');if(privateTest){state.challenge=null;state.attempt=null;state.started=false;await startGame();}else await render()}
     catch{b.disabled=false;toast('Could not sign out. Please try again.')}
   }
   else if(b.hasAttribute('data-confirm-demo')){if(live)throw Error('Demo sign-in is unavailable in live mode.');await api.signInDemo(state.challenge.id);closeModal();toast('Demo profile ready.');await render()}
@@ -351,6 +353,6 @@ async function startGame(){
     await render();
   }catch(err){app.innerHTML=shell('Game unavailable','<p>'+esc(err.message)+'</p><button class="button outline" data-retry>Retry</button>');}
 }
-if(live){document.querySelector('.site-footer span:last-child').textContent='LIVE STAGING';await initializeAuth();}
+if(live){document.querySelector('.site-footer span:last-child').textContent=privateTest?'PRIVATE ADULT STAGING TEST':'LIVE STAGING';await initializeAuth();}
 await startGame();
 if(!live)void initializeAuth();

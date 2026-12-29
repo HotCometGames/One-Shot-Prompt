@@ -42,6 +42,7 @@ test('signed guest token resolves via hash and rejects tampering',async()=>{
   globalThis.fetch=async(url,options)=>{
     if(url.endsWith('/rpc/open_guest')){hash=JSON.parse(options.body).p_token_hash;return response({id});}
     if(url.includes('/guest_sessions?')){assert.ok(url.includes(hash));return response([{id,expires_at:new Date(Date.now()+60000).toISOString(),claimed_by:null}]);}
+    if(url.includes('/challenges?'))return response([{model_configs:{provider:'huggingface'}}]);
     if(url.endsWith('/rpc/get_attempt')){assert.deepEqual(JSON.parse(options.body),{p_user:null,p_guest:id,p_challenge:other});return response(null);}
     throw Error('Unexpected call '+url);
   };

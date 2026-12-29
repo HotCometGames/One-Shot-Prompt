@@ -67,7 +67,7 @@ export function createLiveService({apiUrl,contentOrigin,auth,storage=globalThis.
     mode:'live',
     async updateUsername(value){if(!await auth.accessToken())throw Error('Sign in to edit your username.');return call('/profile/username',{method:'POST',data:{username:normalizeUsername(value)},guestAuth:false});},
     async readiness(){return call('/health',{token:false,guestAuth:false});},
-    async getChallenge(){const c=await call('/challenge',{token:false,guestAuth:false});return c?{...c,deadline:c.endsAt,date:datePart(c.startsAt)}:null;},
+    async getChallenge(){const c=await call('/challenge',{guestAuth:false});return c?{...c,deadline:c.endsAt,date:datePart(c.startsAt)}:null;},
     async getSession(){if(!await auth.accessToken())return null;const s=await call('/session');return s?{id:s.id,...author(s.username)}:null;},
     async getAttempt(id){if(!id||!await auth.accessToken()&&!guestToken())return null;return mapAttempt(await call(query('/attempt',{challengeId:id})));},
     async recoverAttempt(id){return this.getAttempt(id);},
