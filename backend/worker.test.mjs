@@ -1,0 +1,56 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { webcrypto } from 'node:crypto';
+import worker from './worker.mjs';
+if(!globalThis.crypto)globalThis.crypto=webcrypto;
+const env={ALLOWED_ORIGINS:'https://game.example',SUPABASE_URL:'https://db.example',SUPABASE_SERVICE_ROLE_KEY:'server-secret',SUPABASE_ANON_KEY:'public-key',GUEST_SIGNING_SECRET:'x'.repeat(48),API_RATE_LIMITER:{limit:async()=>({success:true})}};
+const id='12345678-1234-1234-1234-123456789abc',other='87654321-1234-1234-1234-123456789abc';
+const req=(path,method='GET',data,headers={})=>new Request('https://api.example'+path,{method,headers:{Origin:'https://game.example','CF-Connecting-IP':'192.0.2.1',...(data===undefined?{}:{'Content-Type':'application/json'}),...headers},...(data===undefined?{}:{body:JSON.stringify(data)})});
+const response=v=>new Response(JSON.stringify(v),{headers:{'Content-Type':'application/json'}});
+test('health is truthful without backend credentials',async()=>{
+  const r=await worker.fetch(req('/health'),{ALLOWED_ORIGINS:env.ALLOWED_ORIGINS});
+  assert.equal(r.status,200);assert.deepEqual(await r.json(),{ok:true,mode:'foundation',generationEnabled:false});
+});
+test('untrusted browser origin is denied',async()=>{
+  const r=await worker.fetch(req('/health','GET',undefined,{Origin:'https://evil.example'}),env);assert.equal(r.status,403);
+});
+test('credential-free voting is denied without touching database',async()=>{
+  const r=await worker.fetch(req('/vote','POST',{projectId:id,liked:true}),env);assert.equal(r.status,401);
+});
+test('real generation is disabled and does not reserve an attempt',async()=>{
+  const r=await worker.fetch(req('/generate','POST',{challengeId:id,prompt:'test'}),env);assert.equal(r.status,503);
+});
+test('write requires configured rate limiter',async()=>{
+  const r=await worker.fetch(req('/guest','POST',{}),{...env,API_RATE_LIMITER:null});assert.equal(r.status,503);
+});
+test('authenticated vote uses verified identity, not request userId',async()=>{
+  const original=globalThis.fetch;
+  let rpc;
+  globalThis.fetch=async(url,options)=>{
+    if(url.endsWith('/auth/v1/user')){assert.equal(options.headers.Authorization,'Bearer user-token');assert.equal(options.headers.apikey,'public-key');return response({id});}
+    if(url.endsWith('/rpc/set_vote')){rpc=JSON.parse(options.body);assert.equal(options.headers.Authorization,'Bearer server-secret');return response({liked:true,likes:1});}
+    throw Error('Unexpected call '+url);
+  };
+  try {
+    const r=await worker.fetch(req('/vote','POST',{projectId:other,liked:true,userId:other},{Authorization:'Bearer user-token'}),env);
+    assert.equal(r.status,200);assert.deepEqual(rpc,{p_user:id,p_project:other,p_liked:true});assert.deepEqual(await r.json(),{liked:true,likes:1});
+  } finally {globalThis.fetch=original;}
+});
+test('signed guest token resolves via hash and rejects tampering',async()=>{
+  const original=globalThis.fetch;
+  let hash;
+  globalThis.fetch=async(url,options)=>{
+    if(url.endsWith('/rpc/open_guest')){hash=JSON.parse(options.body).p_token_hash;return response({id});}
+    if(url.includes('/guest_sessions?')){assert.ok(url.includes(hash));return response([{id,expires_at:new Date(Date.now()+60000).toISOString(),claimed_by:null}]);}
+    if(url.endsWith('/rpc/get_attempt')){assert.deepEqual(JSON.parse(options.body),{p_user:null,p_guest:id,p_challenge:other});return response(null);}
+    throw Error('Unexpected call '+url);
+  };
+  try{
+    const r=await worker.fetch(req('/guest','POST',{}),env);assert.equal(r.status,201);
+    const {token}=await r.json();assert.equal(hash.length,64);assert.ok(!hash.includes(token));
+    const valid=await worker.fetch(req('/attempt?challengeId='+other,'GET',undefined,{'X-Guest-Token':token}),env);
+    assert.equal(valid.status,200);
+    const invalid=await worker.fetch(req('/attempt?challengeId='+other,'GET',undefined,{'X-Guest-Token':(token[0]==='A'?'B':'A')+token.slice(1)}),env);
+    assert.equal(invalid.status,401);
+  } finally {globalThis.fetch=original;}
+});
