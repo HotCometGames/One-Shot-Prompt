@@ -1,3 +1,16 @@
+// src/username.js
+var USERNAME_RULES = "3\u201320 letters, numbers, or underscores. Usernames are case-insensitive.";
+var reserved = /^(?:admin(?:istrator)?|moderator|mod|support|staff|official|system|root|help|comet|hotcometgames|oneshotprompt)(?:_|\d|$)/;
+function normalizeUsername(value) {
+  if (typeof value !== "string") throw Error(USERNAME_RULES);
+  const username = value.trim();
+  if (!/^[A-Za-z0-9_]{3,20}$/.test(username)) throw Error(USERNAME_RULES);
+  const canonical = username.toLowerCase(), compact = canonical.replaceAll("_", "");
+  if (reserved.test(canonical) || /^(?:admin(?:istrator)?|moderator|mod|support|staff|official|system|root|help|comet|hotcometgames|oneshotprompt)\d*$/.test(compact))
+    throw Error("That username is reserved. Choose another.");
+  return canonical;
+}
+
 // backend/html-storage.mjs
 var validKey = (key) => typeof key === "string" && /^attempts\/[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\.html$/i.test(key);
 var digest = async (bytes) => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), (b) => b.toString(16).padStart(2, "0")).join("");
@@ -533,8 +546,15 @@ async function handle(request, env) {
     requireUser();
     await limit(request, env, "write");
     const data = await body(request);
-    if (typeof data.username !== "string" || !/^([a-z0-9_]{3,32})$/i.test(data.username.trim())) bad(400, "Use 3\u201332 letters, digits or underscores.");
-    return json(await db.rpc("update_profile", { p_user: user, p_username: data.username }));
+    if (!data || Object.keys(data).some((k) => k !== "username")) bad(400, "Only username can be edited.");
+    let username;
+    try {
+      username = normalizeUsername(data.username);
+    } catch (err) {
+      bad(400, err.message);
+    }
+    const updated = await db.rpc("update_profile", { p_user: user, p_username: username });
+    return json({ id: updated.id, username: updated.username });
   }
   if (path.startsWith("/moderation/")) {
     requireUser();

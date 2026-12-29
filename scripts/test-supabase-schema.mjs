@@ -20,5 +20,7 @@ try{
  console.log('PASS staging quota, review-version, and cleanup smoke test');
  await db.exec(await readFile(join(root,'supabase/tests/groq_budget.sql'),'utf8'));
  console.log('PASS pinned model, Groq account cap, no-refund and anomaly-stop smoke test');
+ await db.exec(await readFile(join(root,'supabase/tests/username.sql'),'utf8'));
+ console.log('PASS username onboarding, collision, rename, permissions, suspension');
 }catch(e){console.error('FAILED',e.message,e.code,e.detail,e.where,e.position);process.exitCode=1}
 finally{await db.close()}

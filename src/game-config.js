@@ -2,7 +2,7 @@
 // Never place service-role, inference or other server secrets in this file.
 export const GAME_CONFIG = Object.freeze({
   googleClientId: '772441997109-i4v3b068r57al36doqp344305ioq8jvt.apps.googleusercontent.com',
-  apiUrl: '',
-  contentOrigin: '',
+  apiUrl: 'https://one-shot-prompt-staging-api.hotcometgames.workers.dev',
+  contentOrigin: 'https://one-shot-prompt-staging-content.hotcometgames.workers.dev',
   mode: 'demo'
 });

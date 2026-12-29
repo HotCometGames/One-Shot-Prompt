@@ -14,11 +14,22 @@ try{
     page.on('pageerror',e=>errors.push(e.message));
     // With the external auth SDK intercepted, verify the existing game UI
     // entry point and that the OAuth replacement invokes the ID-token API.
-    let signedIn=false;
+    let signedIn=false, mockName='player_'+'a'.repeat(32);
     await page.route('**/src/generated/supabase-client.js',route=>route.fulfill({contentType:'text/javascript',body:`
-      export const supabase={getVerifiedAccount:async()=>window.__signedIn?{id:'test-user',username:'testplayer'}:null,observeAccount(){},accessToken:async()=>window.__signedIn?'user-token':null,signInWithGoogleIdToken:async(token,nonce)=>{if(token!=='test-id-token'||nonce.length!==64)throw Error('Invalid mock credential');window.__signedIn=true;},signOut:async()=>{window.__signedIn=false;}};
+      export const supabase={getVerifiedAccount:async()=>sessionStorage.getItem('mock_signed_in')?{id:'test-user',username:window.__mockName||sessionStorage.getItem('mock_username')||'player_'+'a'.repeat(32)}:null,observeAccount(){},accessToken:async()=>sessionStorage.getItem('mock_signed_in')?'user-token':null,signInWithGoogleIdToken:async(token,nonce)=>{if(token!=='test-id-token'||nonce.length!==64)throw Error('Invalid mock credential');window.__signedIn=true;sessionStorage.setItem('mock_signed_in','yes');},signOut:async()=>{window.__signedIn=false;sessionStorage.removeItem('mock_signed_in');}};
     `}));
     await page.route('https://accounts.google.com/gsi/client',route=>route.fulfill({contentType:'application/javascript',body:`window.google={accounts:{id:{initialize(o){this.opts=o;},renderButton(el){const b=document.createElement('button');b.textContent='Continue with Google';b.onclick=()=>this.opts.callback({credential:'test-id-token'});el.append(b)}}}};`}));
+    await page.route('https://one-shot-prompt-staging-api.hotcometgames.workers.dev/**',async route=>{
+      const req=route.request(),headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'*','Access-Control-Allow-Methods':'POST,OPTIONS'};
+      if(req.method()==='OPTIONS')return route.fulfill({status:204,headers});
+      assert.equal(new URL(req.url()).pathname,'/profile/username');
+      assert.equal(req.headers().authorization,'Bearer user-token');
+      const {username}=req.postDataJSON();
+      if(username==='taken')return route.fulfill({status:409,json:{error:'Taken'},headers});
+      mockName=username;
+      await page.evaluate(name=>{window.__mockName=name;sessionStorage.setItem('mock_username',name)},username);
+      return route.fulfill({json:{id:'test-user',username:mockName},headers});
+    });
     await page.goto(base);
     await page.getByRole('button',{name:'START PROMPT'}).click();
     await page.locator('#prompt').fill('Make a game.');
@@ -30,8 +41,24 @@ try{
     await page.getByRole('link',{name:'Profile'}).click();
     await page.getByRole('button',{name:'Sign in with Google'}).click();
     await page.getByRole('button',{name:'Continue with Google'}).click();
-    await page.getByText('Signed in with Google · Supabase account').waitFor();
-    assert.equal(await page.evaluate(()=>window.__signedIn),true);
+    await page.getByRole('heading',{name:'CHOOSE YOUR USERNAME'}).waitFor();
+    await page.getByRole('link',{name:'Explore'}).click();
+    await page.getByRole('heading',{name:'CHOOSE YOUR USERNAME'}).waitFor();
+    await page.locator('#username-input').fill('admin_1');
+    await page.getByRole('button',{name:'Create username'}).click();
+    await page.getByRole('alert').filter({hasText:'reserved'}).waitFor();
+    await page.locator('#username-input').fill('taken');
+    await page.getByRole('button',{name:'Create username'}).click();
+    await page.getByRole('alert').filter({hasText:'already taken'}).waitFor();
+    await page.locator('#username-input').fill('Cool_Player');
+    await page.getByRole('button',{name:'Create username'}).click();
+    await page.getByRole('heading',{name:'@cool_player'}).waitFor();
+    await page.locator('#username-input').fill('New_Player');
+    await page.getByRole('button',{name:'Save username'}).click();
+    await page.getByRole('heading',{name:'@new_player'}).waitFor();
+    await page.reload();
+    await page.getByRole('heading',{name:'@new_player'}).waitFor();
+    assert.equal(mockName,'new_player');
     signedIn=true;
     await page.getByRole('link',{name:'Explore'}).click();
     await page.locator('.arcade-grid').waitFor();

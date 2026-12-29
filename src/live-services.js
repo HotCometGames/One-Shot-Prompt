@@ -1,3 +1,4 @@
+import {normalizeUsername} from './username.js';
 const TOKEN_KEY='one-shot-prompt:live-guest:v1';
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const clamp=(n)=>Number.isFinite(Number(n))?Number(n):0;
@@ -64,6 +65,7 @@ export function createLiveService({apiUrl,contentOrigin,auth,storage=globalThis.
   const query=(path,params)=>path+'?'+new URLSearchParams(Object.entries(params).filter(([,v])=>v!=null));
   return {
     mode:'live',
+    async updateUsername(value){if(!await auth.accessToken())throw Error('Sign in to edit your username.');return call('/profile/username',{method:'POST',data:{username:normalizeUsername(value)},guestAuth:false});},
     async readiness(){return call('/health',{token:false,guestAuth:false});},
     async getChallenge(){const c=await call('/challenge',{token:false,guestAuth:false});return c?{...c,deadline:c.endsAt,date:datePart(c.startsAt)}:null;},
     async getSession(){if(!await auth.accessToken())return null;const s=await call('/session');return s?{id:s.id,...author(s.username)}:null;},

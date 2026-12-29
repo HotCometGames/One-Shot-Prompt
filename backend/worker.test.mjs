@@ -76,3 +76,28 @@ test('modern secret key uses apikey header, user JWT is verified with publishabl
     assert.equal(r.status,200);
   } finally {globalThis.fetch=original;}
 });
+test('username writes authenticate owner, reject fields and invalid names, and report collision',async()=>{
+  const original=globalThis.fetch;let calls=0;
+  try {
+    globalThis.fetch=async(url,options)=>{
+      if(url.endsWith('/auth/v1/user'))return response({id});
+      if(url.endsWith('/rpc/update_profile')){
+        calls++;const data=JSON.parse(options.body);
+        assert.equal(data.p_user,id);assert.equal(options.headers.Authorization,'Bearer server-secret');
+        if(data.p_username==='taken')return new Response(JSON.stringify({code:'23505',message:'private diagnostic'}),{status:409});
+        assert.equal(data.p_username,'cool_player');return response({id,username:data.p_username,avatar_url:'private'});
+      }
+      throw Error(url);
+    };
+    const auth={Authorization:'Bearer user-token'};
+    assert.equal((await worker.fetch(req('/profile/username','POST',{username:'valid'}),env)).status,401);
+    for(const data of [{username:'a'},{username:'ADMIN_1'},{username:'valid',userId:other},{username:'valid',role:'admin'},{username:'a'.repeat(21)}]){
+      assert.equal((await worker.fetch(req('/profile/username','POST',data,auth),env)).status,400);
+    }
+    assert.equal(calls,0);
+    const good=await worker.fetch(req('/profile/username','POST',{username:' Cool_Player '},auth),env);
+    assert.equal(good.status,200);assert.deepEqual(await good.json(),{id,username:'cool_player'});
+    const collision=await worker.fetch(req('/profile/username','POST',{username:'TAKEN'},auth),env);
+    assert.equal(collision.status,409);assert.doesNotMatch(await collision.text(),/private diagnostic/);
+  }finally {globalThis.fetch=original;}
+});

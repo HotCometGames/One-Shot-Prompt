@@ -1,3 +1,4 @@
+import {normalizeUsername} from '../src/username.js';
 import {withHtmlStorage} from './html-storage.mjs';
 import { enabled as hfReady, issueTicket, readTicket, authorizedProvider, verifyHtml, PREVIEW_CSP, dailyCap } from './inference.mjs';
 import {groqReady,groqLimits,eligibleGroqConfig,groqPrompt,executeGroq} from './groq.mjs';
@@ -302,8 +303,10 @@ async function handle(request,env) {
   }
   if(method==='POST'&&path==='/profile/username') {
     requireUser();await limit(request,env,'write');const data=await body(request);
-    if(typeof data.username!=='string'||!/^([a-z0-9_]{3,32})$/i.test(data.username.trim()))bad(400,'Use 3–32 letters, digits or underscores.');
-    return json(await db.rpc('update_profile',{p_user:user,p_username:data.username}));
+    if(!data||Object.keys(data).some(k=>k!=='username'))bad(400,'Only username can be edited.');
+    let username;try{username=normalizeUsername(data.username)}catch(err){bad(400,err.message);}
+    const updated=await db.rpc('update_profile',{p_user:user,p_username:username});
+    return json({id:updated.id,username:updated.username});
   }
   if(path.startsWith('/moderation/')){
     requireUser();
