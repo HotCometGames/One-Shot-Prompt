@@ -1,3 +1,4 @@
+import {STAGING_TEST_PROMPT,STAGING_TEST_CHALLENGE} from '../src/staging-test.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {groqReady,groqLimits,groqPrompt,eligibleGroqConfig,executeGroq} from './groq.mjs';
@@ -49,10 +50,10 @@ test('server adapter uses only pinned endpoint and one request, validates model/
 test('Worker server-side Groq success, duplicate shot rejection and no browser-side provider credentials',async()=>{
   const original=globalThis.fetch;let attempt=null,groqCalls=0,stored=false,usageSettled=false;
   const bound={...env,HTML_BUCKET:{async put(key,bytes){assert.equal(key,'attempts/'+id+'.html');assert.equal(new TextDecoder().decode(bytes),html);stored=true;return {};}}};
-  const req=()=>new Request('https://api.example/generate',{method:'POST',headers:{Origin:'https://game.example','CF-Connecting-IP':'192.0.2.1',Authorization:'Bearer user-token','Content-Type':'application/json'},body:JSON.stringify({challengeId:cid,prompt:'hello',model:'openai/gpt-oss-20b',provider:'huggingface'})});
+  const req=()=>new Request('https://api.example/generate',{method:'POST',headers:{Origin:'https://game.example','CF-Connecting-IP':'192.0.2.1',Authorization:'Bearer user-token','Content-Type':'application/json'},body:JSON.stringify({challengeId:cid,prompt:STAGING_TEST_PROMPT,model:'openai/gpt-oss-20b',provider:'huggingface'})});
   globalThis.fetch=async(url,options)=>{
     const u=new URL(url),body=options.body?JSON.parse(options.body):null;
-    if(u.hostname==='api.groq.com'){groqCalls++;assert.equal(body.model,config.model_name);return json(good);}
+    if(u.hostname==='api.groq.com'){groqCalls++;assert.equal(body.model,config.model_name);assert.equal(body.messages[1].content,'Challenge: '+STAGING_TEST_CHALLENGE.title+'\n'+STAGING_TEST_CHALLENGE.description+'\nPlayer prompt: '+STAGING_TEST_PROMPT);return json(good);}
     if(u.pathname==='/auth/v1/user')return json({id:user});
     if(u.pathname==='/rest/v1/account_controls')return json([{account_status:'active'}]);
     if(u.pathname==='/rest/v1/rpc/current_challenge')return json([{id:cid,prompt_limit:1500}]);
@@ -81,7 +82,7 @@ test('Worker server-side Groq success, duplicate shot rejection and no browser-s
 });
 test('pinned Groq provider rate failure never falls back to configured HF or retries; missing config never reserves',async()=>{
   const original=globalThis.fetch;let groqCalls=0,reserves=0,finishes=0,usage=0;
-  const req=()=>new Request('https://api.example/generate',{method:'POST',headers:{Origin:'https://game.example','CF-Connecting-IP':'192.0.2.1',Authorization:'Bearer user-token','Content-Type':'application/json'},body:JSON.stringify({challengeId:cid,prompt:'hello'})});
+  const req=()=>new Request('https://api.example/generate',{method:'POST',headers:{Origin:'https://game.example','CF-Connecting-IP':'192.0.2.1',Authorization:'Bearer user-token','Content-Type':'application/json'},body:JSON.stringify({challengeId:cid,prompt:STAGING_TEST_PROMPT})});
   globalThis.fetch=async(url,options)=>{
     const u=new URL(url),data=options.body?JSON.parse(options.body):null;
     if(u.hostname==='api.groq.com'){groqCalls++;return new Response('rate limited',{status:429});}
@@ -102,14 +103,14 @@ test('pinned Groq provider rate failure never falls back to configured HF or ret
   }finally{globalThis.fetch=original;}
 });
 
-test('private Groq test denies guests, unrelated users, suspended users, invalid windows and public publication before reservation',async()=>{
+test('private Groq test denies guests, unrelated users, suspended users, arbitrary prompts, invalid windows and public publication before reservation',async()=>{
   const original=globalThis.fetch;let calls=0,active=true,reserves=0;
   const bound={...env,INFERENCE_CALLBACK_SECRET:undefined};
   const req=(path,token,method='GET',data)=>new Request('https://api.example'+path,{method,headers:{Origin:'https://game.example','CF-Connecting-IP':'192.0.2.1',...(token?{Authorization:'Bearer '+token}:{}),...(data?{'Content-Type':'application/json'}:{})},...(data?{body:JSON.stringify(data)}:{})});
   globalThis.fetch=async(url,opts)=>{
     const u=new URL(url);
     if(u.hostname==='api.groq.com'){calls++;throw Error('unauthorized provider call');}
-    if(u.pathname==='/auth/v1/user')return opts.headers.Authorization==='Bearer bad-token'?new Response('{}',{status:401}):json({id:opts.headers.Authorization==='Bearer adult-token'?user:id});
+    if(u.pathname==='/auth/v1/user')return opts.headers.Authorization==='Bearer bad-token'?new Response('{}',{status:401}):json({id:opts.headers.Authorization==='Bearer tester-token'?user:id});
     if(u.pathname==='/rest/v1/rpc/current_challenge')return json([{id:cid,prompt_limit:1500}]);
     if(u.pathname==='/rest/v1/challenges')return json([{...challenge,model_configs:config}]);
     if(u.pathname==='/rest/v1/account_controls')return json([{account_status:active?'active':'suspended'}]);
@@ -118,22 +119,24 @@ test('private Groq test denies guests, unrelated users, suspended users, invalid
     throw Error('Unexpected database mutation '+url);
   };
   try{
-    const payload={challengeId:cid,prompt:'hello'};
-    for(const token of [null,'minor-token','bad-token']){
+    const payload={challengeId:cid,prompt:STAGING_TEST_PROMPT};
+    for(const token of [null,'other-token','bad-token']){
       assert.ok([401,403].includes((await worker.fetch(req('/generate',token,'POST',payload),bound)).status));
       if(token!=='bad-token'){const result=await worker.fetch(req('/challenge',token),bound);assert.equal(await result.json(),null);}
     }
     const health=await worker.fetch(req('/health'),bound);assert.equal((await health.json()).generationEnabled,false);
     active=false;
-    assert.equal((await worker.fetch(req('/generate','adult-token','POST',payload),bound)).status,403);
+    assert.equal((await worker.fetch(req('/generate','tester-token','POST',payload),bound)).status,403);
     active=true;
     for(const settings of [{GROQ_TESTER_USER_ID:''},{GROQ_TEST_CHALLENGE_ID:id},{GROQ_TEST_EXPIRES_AT:'2000-01-01T00:00:00Z'},{GROQ_TEST_EXPIRES_AT:'2099-01-01T00:00:00Z'}]){
-      assert.ok([403,503].includes((await worker.fetch(req('/generate','adult-token','POST',payload),{...bound,...settings})).status));
+      assert.ok([403,503].includes((await worker.fetch(req('/generate','tester-token','POST',payload),{...bound,...settings})).status));
     }
-    const accepted=await worker.fetch(req('/challenge','adult-token'),bound);assert.equal((await accepted.json()).generationEnabled,true);
-    assert.equal((await worker.fetch(req('/attempt?challengeId='+cid,'minor-token'),bound)).status,403);
-    assert.equal((await worker.fetch(req('/project/save','adult-token','POST',{challengeId:cid}),bound)).status,403);
-    assert.equal((await worker.fetch(req('/project/publish','adult-token','POST',{projectId:id}),bound)).status,403);
+    assert.equal((await worker.fetch(req('/generate','tester-token','POST',{...payload,prompt:'arbitrary personal information'}),bound)).status,400);
+    assert.equal((await worker.fetch(req('/generate','tester-token','POST',{...payload,prompt:STAGING_TEST_PROMPT+' '}),bound)).status,400);
+    const accepted=await worker.fetch(req('/challenge','tester-token'),bound);assert.equal((await accepted.json()).generationEnabled,true);
+    assert.equal((await worker.fetch(req('/attempt?challengeId='+cid,'other-token'),bound)).status,403);
+    assert.equal((await worker.fetch(req('/project/save','tester-token','POST',{challengeId:cid}),bound)).status,403);
+    assert.equal((await worker.fetch(req('/project/publish','tester-token','POST',{projectId:id}),bound)).status,403);
     assert.equal(calls,0);assert.equal(reserves,0);
   }finally{globalThis.fetch=original;}
 });

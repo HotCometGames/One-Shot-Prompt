@@ -110,18 +110,18 @@ its API key, use a paid proxy, or send identity/credentials to the model.
 Do not put personal information into prompts. Disclose the external inference
 provider and relevant data-handling terms before inviting real users.
 
-**Eligibility and account ownership:** GroqCloud account registration requires
-an eligible adult account holder. Cal is not yet 18. Do not create an account
-using an inaccurate date of birth, ask another person to lend credentials,
-share keys, or bypass the age restriction. If a parent/guardian genuinely
-wishes to own and administer the account and the Customer Application, they
-must independently verify with Groq that the proposed arrangement and end-user
-audience (including minors, if applicable) are permitted, accept the applicable
-terms themselves, and control account security, billing and data handling.
-No adult ownership or eligibility has been verified and no Groq account or
-credential has been accessed. If Groq does not permit the arrangement, wait
-until the applicable eligibility conditions are satisfied. See
-[Groq Services Agreement](https://console.groq.com/docs/legal/services-agreement).
+**Eligibility and account ownership:** [Groq Services Agreement](https://console.groq.com/docs/legal/services-agreement)
+(Sections 2, 3.1–3.2, 6.2–6.3, last modified June 22, 2026) distinguishes
+direct Cloud Services/account access (18+) from access through a Customer
+Application. Section 6.3 places legal/privacy compliance responsibility on
+the Customer when the app is intended for or likely used by under-majority
+users. The parent is confirmed as genuine Groq account administrator, owner
+of the isolated free project and key, and is responsible for permissions,
+privacy, applicable notices/consents, and billing. Caleb is an app end user
+only, not a GroqCloud account user; no direct console access, key sharing,
+inaccurate age, or unofficial proxy. The narrowly scoped test below sends one
+fixed non-personal prompt; any broader launch requires separate legal,
+privacy, youth safety, and provider-terms review and approval.
 
 **Free plan:** Official [Groq rate limits](https://console.groq.com/docs/rate-limits)
 list the production `openai/gpt-oss-120b` and `openai/gpt-oss-20b` Free plan at
@@ -157,8 +157,7 @@ Staging Worker configuration (public values except the actual secret):
 | `GROQ_WINDOW_TOKEN_LIMIT` | 6,500 | 7,000 reserved tokens per rolling 2 minutes |
 
 For an approved Groq challenge, set `model_configs.provider='groq'`,
-`model_name='openai/gpt-oss-120b'` (preferred quality benchmark) or
-`'openai/gpt-oss-20b'` (compare in an unranked staging challenge),
+`model_name='openai/gpt-oss-120b'` only for the restricted test,
 `model_revision='provider-managed'`, and
 `system_prompt_version='html-v1'`. Start with `max_output_tokens=2000`
 (includes reasoning and visible HTML, then benchmark before adjusting),
@@ -212,24 +211,27 @@ sign-in modal but the environment could not load Google’s SDK
 (`ERR_EMPTY_RESPONSE`) even after the owner authorized that origin. No real
 login was attempted; repeat only on genuine HTTPS staging when available.
 
-### Restricted Groq staging exercise (adult account only)
+### Restricted Groq staging exercise (one verified end-user account)
 
-Groq's age requirements apply to the service and its end users. Groq is **not**
-a public generation option here. No minor, guest, alternate account, proxy,
-or shared account can use it. The adult account owner must personally sign in
-and perform this private test; they control the free Groq project and key.
-No secret or tester identity is committed. Keep the normal Pages URL in demo
-mode. The test entry is the same isolated staging Pages site with
-`?adult-test=1` appended, e.g.
-`https://one-shot-prompt-staging.pages.dev/?adult-test=1#today`.
-The query parameter grants no access: the Worker verifies Supabase Auth,
-the exact allowlisted adult user UUID, their active account status, the
-specific scheduled challenge UUID, and the short UTC expiration.
-
-Before enabling anything, verify the adult's distinct account and active status
-without collecting credentials or age documents. Owner should set these
+Groq is **not** a public generation option here. The eligible parent genuinely
+owns/administers the Groq account and isolated Free project. The designated
+tester signs into their own game account, never the Groq dashboard or key.
+The initial test uses only the fixed non-personal sample in
+`src/staging-test.js`, with no account identifiers, email, name, arbitrary
+prompt, or private project metadata sent to Groq. No guests, alternate
+accounts, or public access. All relevant notices/consents and applicable
+youth privacy obligations remain the Customer's responsibility per Sections
+6.2 and 6.3 of the agreement. Public launch is a separate decision.
+Keep the normal Pages URL in demo mode; the isolated staging test entry is
+`https://one-shot-prompt-staging.pages.dev/?staging-test=1#today`.
+The query parameter grants no access: the Worker checks verified Supabase Auth,
+the exact allowlisted app user UUID, their active status, the scheduled
+challenge UUID and short UTC expiration. The server accepts only the fixed
+sample, including fixed challenge context, before quota reservation.
+Before enabling anything, verify the intended app account and active status
+without accessing credentials or private identity material. Owner sets these
 private Worker bindings (not Git, not browser):
-- `GROQ_TESTER_USER_ID`: canonical lowercase Auth UUID of that verified adult only.
+- `GROQ_TESTER_USER_ID`: canonical lowercase Auth UUID of that verified test user only.
 - `GROQ_TEST_CHALLENGE_ID`: canonical lowercase UUID of the one explicit private test challenge.
 - `GROQ_TEST_EXPIRES_AT`: UTC `YYYY-MM-DDTHH:MM:SSZ`, at most 60 minutes ahead.
 - `GROQ_API_KEY`: adult-managed isolated Free project key, stored as encrypted Worker secret.
@@ -266,18 +268,18 @@ with m as (
 insert into public.challenges(challenge_number,title,description,starts_at,
   ends_at,voting_ends_at,model_config_id,status)
 select coalesce((select max(challenge_number) from public.challenges),0)+1,
-  'Private adult staging test','Build a small self-contained interactive game.',
+  'Private staging test','Build a small self-contained interactive game.',
   now(),now()+interval '30 minutes',now()+interval '31 minutes',id,'scheduled'
 from m returning id,starts_at,ends_at;
 commit;
 ```
 Challenge metadata is not a secret; real generation readiness is only exposed
-to the allowlisted authenticated adult. Verify anonymous /health is false,
+to the allowlisted authenticated tester. Verify anonymous /health is false,
 anonymous /challenge is null, a non-allowlisted account receives no challenge,
-and direct /generate is denied before any reservation or provider call. Adult
-runs one non-personal prompt in the browser, checks the isolated sandboxed
+and direct /generate is denied before any reservation or provider call. The tester
+runs the fixed non-personal sample prompt in the browser, checks the isolated sandboxed
 preview and optional private draft. Project creation/publication is forbidden
-for Groq test output, even for the adult. Inspect usage counts and D1 integrity
+for Groq test output, even for the tester. Inspect usage counts and D1 integrity
 without sharing the generated output. Confirm duplicate requests cannot
 consume a second shot. Disable all three enable flags after the test, remove
 the allowlist/challenge/expiry bindings, revoke the test key if no longer

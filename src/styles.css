@@ -382,3 +382,5 @@ dialog.arcade-settings .terminal-motion-note{font-size:17px;color:#a1b6a0;margin
 [data-username-error]:empty{display:none}
 [data-username-error]{color:#ffad9b}
 @media(max-width:440px){.account-name-row{gap:5px}.account-edit-icon{width:32px;height:32px;flex-basis:32px}}
+
+.staging-test-notice{font-size:15px;color:#b8e2ad;line-height:1.25;margin:4px 8px;text-align:center}

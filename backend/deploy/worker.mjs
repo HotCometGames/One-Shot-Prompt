@@ -1,3 +1,7 @@
+// src/staging-test.js
+var STAGING_TEST_PROMPT = "Build a single-screen arcade game where a neon spaceship dodges falling asteroids. Include arrow-key and touch controls, a score, and a restart button.";
+var STAGING_TEST_CHALLENGE = Object.freeze({ title: "Private staging test", description: "Build a small self-contained interactive game." });
+
 // src/username.js
 var USERNAME_RULES = "3\u201320 letters, numbers, or underscores. Usernames are case-insensitive.";
 var reserved = /^(?:admin(?:istrator)?|moderator|mod|support|staff|official|system|root|help|comet|hotcometgames|oneshotprompt)(?:_|\d|$)/;
@@ -398,13 +402,13 @@ async function handle(request, env) {
   if (authorization && !authorization.startsWith("Bearer ")) bad(401, "Invalid authorization.");
   const user = await db.user(authorization?.slice(7));
   const requireUser = () => user || bad(401, "Sign in required.");
-  const adultTester = async (challengeId) => {
+  const stagingTester = async (challengeId) => {
     if (!groqTestWindow(env) || !user || user !== env.GROQ_TESTER_USER_ID || challengeId !== env.GROQ_TEST_CHALLENGE_ID) return false;
     const [account] = await db.rows("account_controls", { select: "account_status", user_id: "eq." + user, limit: "1" });
     return account?.account_status === "active";
   };
   const requireGroqTester = async (challengeId) => {
-    if (!await adultTester(challengeId)) bad(403, "This private staging test is not available to this account.");
+    if (!await stagingTester(challengeId)) bad(403, "This private staging test is not available to this account.");
   };
   const enforcePrivateTest = async (challengeId) => {
     const model = await dailyModel(db, challengeId);
@@ -422,7 +426,7 @@ async function handle(request, env) {
     const [c] = await db.rpc("current_challenge");
     if (!c) return json(null);
     const daily = await dailyModel(db, c.id), config = daily?.model_configs;
-    if (config?.provider === "groq" && !await adultTester(c.id)) return json(null);
+    if (config?.provider === "groq" && !await stagingTester(c.id)) return json(null);
     return json({ id: c.id, number: c.challenge_number, title: c.title, description: c.description, startsAt: c.starts_at, endsAt: c.ends_at, votingEndsAt: c.voting_ends_at, promptLimit: c.prompt_limit, provider: config?.provider ?? null, model: config?.model_name ?? null, generationEnabled: Boolean(pinnedReady(env, config)) });
   }
   if (method === "GET" && path === "/session") {
@@ -448,7 +452,10 @@ async function handle(request, env) {
     if (typeof data.prompt !== "string" || !data.prompt.trim() || [...data.prompt].length > challenge.prompt_limit) bad(400, "Enter a valid prompt.");
     const model = await dailyModel(db, challengeId), config = model?.model_configs;
     if (!pinnedReady(env, config)) bad(503, "The pinned daily model is not configured. No attempt consumed.");
-    if (config.provider === "groq") await requireGroqTester(challengeId);
+    if (config.provider === "groq") {
+      await requireGroqTester(challengeId);
+      if (data.prompt !== STAGING_TEST_PROMPT) bad(400, "Only the provided sample prompt is permitted in this staging test. No attempt consumed.");
+    }
     await limit(request, env, "generation");
     const args = await identity(), hash = await sha256(data.prompt);
     const reserve = { ...args, p_challenge: challengeId, p_prompt_hash: hash, p_prompt_length: [...data.prompt].length, p_daily_cap: dailyCap(env) };
@@ -457,11 +464,11 @@ async function handle(request, env) {
       return json({ provider: "huggingface", attempt: safeAttempt(attempt2), ticket: await issueTicket(attempt2.id, hash, env.GUEST_SIGNING_SECRET), spaceOrigin: env.HF_SPACE_ORIGIN }, 201);
     }
     if (config.provider !== "groq") bad(503, "The pinned daily model is unavailable. No attempt consumed.");
-    if (!args.p_user || args.p_guest) bad(403, "Private adult test only.");
+    if (!args.p_user || args.p_guest) bad(403, "Private staging test only.");
     const limits = groqLimits(env);
     let prepared;
     try {
-      prepared = groqPrompt(model, data.prompt, config, limits);
+      prepared = groqPrompt(STAGING_TEST_CHALLENGE, STAGING_TEST_PROMPT, config, limits);
     } catch {
       bad(400, "The prompt exceeds the configured free-tier token budget. No attempt consumed.");
     }
