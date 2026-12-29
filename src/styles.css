@@ -370,3 +370,15 @@ dialog.arcade-settings .setting-row span{color:#dcebd0;font-size:22px}
 dialog.arcade-settings .setting-row button{min-width:64px}
 dialog.arcade-settings .terminal-motion-note{font-size:17px;color:#a1b6a0;margin:0;max-width:none}
 @media(max-width:440px){dialog.arcade-auth .terminal-menu-screen{padding:9px;gap:7px}.terminal-menu-agent .arcade-mascot{width:44px;height:44px}.terminal-menu-agent .profile-terminal-mascot{width:50px;height:50px}.terminal-menu-links a{min-height:38px;font-size:20px}.terminal-menu-settings{min-height:37px}dialog.arcade-menu .rules-panel{padding:8px}dialog.arcade-menu .rules-panel h2{font-size:20px}dialog.arcade-menu .rules-panel ol{gap:5px}dialog.arcade-menu .rules-panel p{font-size:16px}}
+
+/* Profile account details are read-only until the player opens the editor. */
+.account-name-row{display:flex;align-items:center;gap:8px;min-width:0}
+.account-name-row h2{min-width:0}
+.account-edit-icon{flex:0 0 34px;width:34px;height:34px;display:grid;place-items:center;border:1px solid #547c55;background:#102216;color:#b8e2ad;cursor:pointer;box-shadow:2px 2px #06120d}
+.account-edit-icon:hover,.account-edit-icon:focus-visible{background:#315337;color:#eaffd5;border-color:#a8d797;outline:2px solid #a8d797;outline-offset:2px}
+.account-edit-icon:active{transform:translate(1px,1px);box-shadow:none}
+.account-editor-intro{text-align:left;color:var(--muted)}
+[data-account-editor]{text-align:left;gap:12px}
+[data-username-error]:empty{display:none}
+[data-username-error]{color:#ffad9b}
+@media(max-width:440px){.account-name-row{gap:5px}.account-edit-icon{width:32px;height:32px;flex-basis:32px}}
