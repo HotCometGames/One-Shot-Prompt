@@ -1,4 +1,5 @@
 import { api, rank, tagsFrom } from './services.js';
+import { safeReturnHash } from './auth-account.js';
 import { agents, agentScreen, agentRoom, animateRoom, paintAgents, fitPromptWordmark } from './agents.js?v=pixel-logo-3';
 import { paintArcadeTitles, fitArcadeTitles } from './arcade-title.js?v=native-1';
 const app=document.querySelector('#app'), dialog=document.querySelector('#dialog'), dc=document.querySelector('#dialog-content'), accountButton=document.querySelector('#account-button');
@@ -6,6 +7,58 @@ const esc = v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':
 const icons={heart:'♡',play:'▶',share:'↗',refresh:'↻',expand:'⛶',clock:'◷'};
 const state={challenge:null,session:null,attempt:null,projects:[],sort:'trending',tag:'all',showDaily:false,showAll:false,prompt:'',started:false,loading:false,authReason:'',renderId:0};
 let toastTimer;
+let realAuth=null, realAccount=null, authStatus='loading', authBusy=false;
+const returnKey='one-shot-prompt:oauth-return';
+function updateAccountButton(){
+  const username=realAccount?.username;
+  accountButton.textContent=realAccount?(username?'@'+(username.length>12?username.slice(0,9)+'…':username):'My account'):(realAuth?'Sign in':state.session?'@'+state.session.handle:'Sign in');
+  accountButton.title=username?'@'+username:realAccount?'My account':'Sign in';
+}
+function setAccount(account,status='ready'){
+  const changed=JSON.stringify(realAccount)!==JSON.stringify(account)||authStatus!==status;
+  realAccount=account;authStatus=status;updateAccountButton();
+  // A token refresh must never reset the composer or erase unsaved metadata.
+  if(changed&&route().tab==='profile'&&!route().id&&state.challenge)void render();
+}
+async function initializeAuth(){
+  const callback=new URL(location.href);
+  const hasCode=callback.searchParams.has('code');
+  const hasError=callback.searchParams.has('error')||callback.searchParams.has('error_code')||callback.searchParams.has('error_description');
+  if(hasCode||hasError){
+    let target='#profile';
+    try{target=safeReturnHash(sessionStorage.getItem(returnKey));sessionStorage.removeItem(returnKey)}catch{}
+    history.replaceState(null,'',callback.pathname+callback.search+target);
+  }
+  try{
+    ({supabase:realAuth}=await import('./generated/supabase-client.js'));
+    try{setAccount(await realAuth.getVerifiedAccount())}catch{setAccount(null,'error')}
+    realAuth.observeAccount(account=>setAccount(account),()=>setAccount(null,'error'));
+    if(hasError||(hasCode&&!realAccount))toast('Google sign-in did not finish. Please try again.');
+  }catch{
+    setAccount(null,realAuth?'error':'unavailable');
+    if(hasCode||hasError)toast('Google sign-in could not finish. Please try again.');
+  }finally{
+    // Remove only OAuth callback parameters after the SDK has exchanged the code.
+    if(hasCode||hasError){
+      const clean=new URL(location.href);
+      for(const key of ['code','error','error_code','error_description'])clean.searchParams.delete(key);
+      history.replaceState(null,'',clean.pathname+clean.search+clean.hash);
+    }
+  }
+}
+async function beginGoogleSignIn(button){
+  if(authBusy||!realAuth)return;
+  authBusy=true;button.disabled=true;
+  try{
+    try{sessionStorage.setItem(returnKey,safeReturnHash(location.hash||'#today'))}catch{}
+    await realAuth.signInWithGoogle();
+  }catch{
+    authBusy=false;button.disabled=false;
+    try{sessionStorage.removeItem(returnKey)}catch{}
+    toast('Google sign-in could not start. Please try again.');
+  }
+}
+
 const settingsKey='one-shot-prompt:settings';
 let preferences={sound:false,motion:true};
 try{preferences={...preferences,...JSON.parse(localStorage.getItem(settingsKey)||'{}')}}catch{}
@@ -64,7 +117,7 @@ function today(){
     return `<div class="today-page is-active">${agentRoom(mode,floating+composer)}</div>`;
   }
   let body;
-  body=`<section class="workbench result-panel"><div class="result-header"><div><span class="eyebrow success">▰ INFERENCE COMPLETE</span><h2>YOUR PROJECT</h2><div class="result-metrics"><span>RUN: 01/01</span><span class="rarity">STATUS: COMPLETE</span></div></div><div class="row"><button class="button outline small" data-restart>↻ Restart</button><button class="button outline small" data-fullscreen>⛶ Fullscreen</button></div></div><iframe class="preview" title="Your demo project" sandbox="allow-scripts" allowfullscreen></iframe><p class="muted demo-note">Demo result · A prebuilt interactive example, not an AI-generated response.</p><form id="metadata" class="metadata"><h3>Make it yours.</h3><label>Project title<input name="title" maxlength="60" placeholder="Give your project a name" required value="${esc(a.title)}" ${a.publishedId?'readonly':''}></label><label>Description<textarea name="description" maxlength="240" rows="2" placeholder="What did you make?" required ${a.publishedId?'readonly':''}>${esc(a.description)}</textarea></label><label>Tags <span class="muted">(optional, separated by commas)</span><input name="tags" placeholder="game, physics, fun" value="${esc(a.tags.join(', '))}" ${a.publishedId?'readonly':''}></label>${a.publishedId?`<div class="save-panel"><strong>Published in this browser.</strong><button type="button" class="button primary" data-share="${esc(a.publishedId)}">Share project ↗</button><button type="button" class="button outline" data-open="${esc(a.publishedId)}">View project</button></div>`:state.session&&a.claimed?`<button class="button primary" type="submit">Publish project ↗</button>`:`<div class="save-panel"><div><strong>Save your creation.</strong><p>Claim your project and track its rank in your profile. Google sign-in comes later; try the local demo account now.</p></div><button class="button primary" type="submit">Save to demo profile ↗</button><button type="button" class="text-button" data-not-now>Not now</button></div>`}</form></section>`;
+  body=`<section class="workbench result-panel"><div class="result-header"><div><span class="eyebrow success">▰ INFERENCE COMPLETE</span><h2>YOUR PROJECT</h2><div class="result-metrics"><span>RUN: 01/01</span><span class="rarity">STATUS: COMPLETE</span></div></div><div class="row"><button class="button outline small" data-restart>↻ Restart</button><button class="button outline small" data-fullscreen>⛶ Fullscreen</button></div></div><iframe class="preview" title="Your demo project" sandbox="allow-scripts" allowfullscreen></iframe><p class="muted demo-note">Demo result · A prebuilt interactive example, not an AI-generated response.</p><form id="metadata" class="metadata"><h3>Make it yours.</h3><label>Project title<input name="title" maxlength="60" placeholder="Give your project a name" required value="${esc(a.title)}" ${a.publishedId?'readonly':''}></label><label>Description<textarea name="description" maxlength="240" rows="2" placeholder="What did you make?" required ${a.publishedId?'readonly':''}>${esc(a.description)}</textarea></label><label>Tags <span class="muted">(optional, separated by commas)</span><input name="tags" placeholder="game, physics, fun" value="${esc(a.tags.join(', '))}" ${a.publishedId?'readonly':''}></label>${a.publishedId?`<div class="save-panel"><strong>Published in this browser.</strong><button type="button" class="button primary" data-share="${esc(a.publishedId)}">Share project ↗</button><button type="button" class="button outline" data-open="${esc(a.publishedId)}">View project</button></div>`:state.session&&a.claimed?`<button class="button primary" type="submit">Publish project ↗</button>`:`<div class="save-panel"><div><strong>Save your creation.</strong><p>Claim your project and track its rank in your profile. This is a local demo result. Save it to a demo profile on this device; it cannot enter real competition rankings.</p></div><button class="button primary" type="submit">Save to demo profile ↗</button><button type="button" class="text-button" data-not-now>Not now</button></div>`}</form></section>`;
   return `<div class="today-page is-active ${mode==='complete'?'has-result':''}">${agentRoom(mode, `<div class="terminal-zone active-zone">${challenge}${body}</div>`)}</div>`;
 }
 // Explore is intentionally separate from the Today laboratory. The same data service
@@ -107,28 +160,31 @@ function profileCabinet(q,draft=false){
   return `<article class="arcade-cabinet profile-cabinet" style="--cabinet:${color}"><div class="cabinet-marquee">${draft?`<h3 class="cabinet-title">${title}</h3>`:`<button class="cabinet-title" data-open="${esc(q.id)}">${title}</button>`}<span class="cabinet-light" aria-hidden="true"></span></div><div class="cabinet-bezel">${draft?`<div class="cabinet-screen">${thumbnail(q.kind)}<span class="cabinet-play">DRAFT</span></div>`:`<button class="cabinet-screen" data-open="${esc(q.id)}" aria-label="Play ${title}">${thumbnail(q.kind)}<span class="cabinet-play">▶ PLAY</span></button>`}</div><div class="profile-cabinet-controls">${stats}</div><div class="cabinet-info"><span class="profile-project-date">${fmtDate(q.challengeId)}${draft?' · Saved draft':''}</span>${q.description?`<p>${esc(q.description)}</p>`:''}<div class="tags">${tagList(q.tags||[])}</div>${draft?'<a class="button outline wide" href="#today">Finish publishing ↗</a>':`<button class="button outline wide" data-share="${esc(q.id)}">Share ↗</button>`}</div><div class="cabinet-foot" aria-hidden="true"><span></span><span></span></div></article>`;
 }
 async function profile(){
+  if(realAccount)return `<div class="arcade-page profile-page">${profileBanner()}<section class="player-card"><div class="player-identity">${avatar({color:'#62e785',initials:'P'})}<div style="min-width:0;overflow-wrap:anywhere"><h2>${realAccount.username?'@'+esc(realAccount.username):'Your account'}</h2><p>Signed in with Google · Supabase account</p></div><button class="button outline small" data-real-signout>Sign out</button></div>${arcadeMascot('gemini','mascot-cheer player-card-agent')}</section><section class="arcade-section profile-collection"><div class="arcade-heading"><h2><span class="trophy" aria-hidden="true">★</span> YOUR PROJECTS</h2></div><div class="profile-empty-collection">${arcadeMascot('claude','mascot-play')}<div><h3>${realAccount.username?'Real project history is not connected yet.':'Your public profile is temporarily unavailable.'}</h3><p>Demo creations stay on this device and do not count toward your real account or leaderboard.</p></div><a class="button primary" href="#today">Play demo ▸</a></div></section></div>`;
   const p=await api.getProfile();
-  if(!p)return `<div class="arcade-page profile-page">${profileBanner()}<section class="profile-lobby"><div class="profile-lobby-agent left">${arcadeMascot('deepseek','mascot-walk')}<span class="profile-lobby-pedestal" aria-hidden="true"></span></div><div class="profile-kiosk"><div class="profile-kiosk-marquee">PLAYER SELECT<span class="cabinet-light" aria-hidden="true"></span></div><div class="profile-kiosk-screen">${terminalMascot()}<h2>Ready, player?</h2><p>Save your creations and track your high scores.</p><button class="button primary wide" data-demo-signin>Sign in ▸</button><a class="text-button" href="#today">Play as a guest ↗</a></div><div class="profile-kiosk-base" aria-hidden="true"><span>♥</span><span>★</span><span>♜</span></div></div><div class="profile-lobby-agent right">${arcadeMascot('gemini','mascot-cheer delayed')}<span class="profile-lobby-pedestal" aria-hidden="true"></span></div></section></div>`;
+  if(!p)return `<div class="arcade-page profile-page">${profileBanner()}<section class="profile-lobby"><div class="profile-lobby-agent left">${arcadeMascot('deepseek','mascot-walk')}<span class="profile-lobby-pedestal" aria-hidden="true"></span></div><div class="profile-kiosk"><div class="profile-kiosk-marquee">PLAYER SELECT<span class="cabinet-light" aria-hidden="true"></span></div><div class="profile-kiosk-screen">${terminalMascot()}<h2>Ready, player?</h2><p>Save your creations and track your high scores.</p><button class="button primary wide" data-demo-signin>${realAuth?'Sign in with Google ▸':authStatus==='loading'?'Sign in ▸':'Sign in (demo) ▸'}</button><a class="text-button" href="#today">Play as a guest ↗</a></div><div class="profile-kiosk-base" aria-hidden="true"><span>♥</span><span>★</span><span>♜</span></div></div><div class="profile-lobby-agent right">${arcadeMascot('gemini','mascot-cheer delayed')}<span class="profile-lobby-pedestal" aria-hidden="true"></span></div></section></div>`;
   const likes=p.projects.reduce((sum,q)=>sum+q.likes,0);
   const best=p.projects.length?Math.min(...p.projects.map(q=>q.dailyRank)):null;
   const entries=[...p.drafts.map(q=>profileCabinet(q,true)),...p.projects.map(q=>profileCabinet(q))];
-  return `<div class="arcade-page profile-page">${profileBanner()}<section class="player-card"><div class="player-identity">${avatar(p.user)}<div><h2>@${esc(p.user.handle)}</h2><p>Local demo account</p></div><button class="button outline small" data-signout>Sign out</button></div><div class="player-scoreboard"><div><span>PROJECTS</span><strong>${p.projects.length}</strong></div><div><span>TOTAL LIKES</span><strong>${likes}</strong></div><div><span>BEST DAILY RANK</span><strong>${best===null?'—':'#'+best}</strong></div></div>${arcadeMascot('gemini','mascot-cheer player-card-agent')}</section><section class="arcade-section profile-collection"><div class="arcade-heading"><h2><span class="trophy" aria-hidden="true">★</span> YOUR PROJECTS</h2>${arcadeMascot('chatgpt','mascot-walk')}</div>${entries.length?`<div class="arcade-grid profile-cabinet-grid">${entries.join('')}</div>`:`<div class="profile-empty-collection">${arcadeMascot('claude','mascot-play')}<div><h3>No projects yet.</h3><p>Take today's shot to start your collection.</p></div><a class="button primary" href="#today">Start prompt ▸</a></div>`}</section><p class="arcade-demo">Demo profile · Your projects are saved in this browser.</p></div>`;
+  return `<div class="arcade-page profile-page">${profileBanner()}<section class="player-card"><div class="player-identity">${avatar(p.user)}<div><h2>@${esc(p.user.handle)}</h2><p>Local demo account</p></div>${realAuth?'<button class="button outline small" data-demo-signin>Google sign-in</button>':''}<button class="button outline small" data-signout>Sign out</button></div><div class="player-scoreboard"><div><span>PROJECTS</span><strong>${p.projects.length}</strong></div><div><span>TOTAL LIKES</span><strong>${likes}</strong></div><div><span>BEST DAILY RANK</span><strong>${best===null?'—':'#'+best}</strong></div></div>${arcadeMascot('gemini','mascot-cheer player-card-agent')}</section><section class="arcade-section profile-collection"><div class="arcade-heading"><h2><span class="trophy" aria-hidden="true">★</span> YOUR PROJECTS</h2>${arcadeMascot('chatgpt','mascot-walk')}</div>${entries.length?`<div class="arcade-grid profile-cabinet-grid">${entries.join('')}</div>`:`<div class="profile-empty-collection">${arcadeMascot('claude','mascot-play')}<div><h3>No projects yet.</h3><p>Take today's shot to start your collection.</p></div><a class="button primary" href="#today">Start prompt ▸</a></div>`}</section><p class="arcade-demo">Demo profile · Your projects are saved in this browser.</p></div>`;
 }
 async function detail(id){const p=await api.getProject(id);if(!p)return shell('Project not found', '<p>This local project may not exist on this device.</p><a href="#explore">Back to Explore</a>');return `<div class="page detail-page"><a class="back-link" href="#explore">← Back to Explore</a><div class="detail-heading"><div><h1>${esc(p.title)}</h1><div class="byline">${avatar(p.author)} @${esc(p.author.handle)} · ${fmtDate(p.challengeId)}</div></div>${likeButton(p)}</div><p>${esc(p.description)}</p><div class="tags">${tagList(p.tags)}</div><div class="detail-preview"><iframe class="preview" title="Play ${esc(p.title)}" sandbox="allow-scripts" allowfullscreen></iframe><div class="detail-actions"><span class="muted">${p.plays} plays · Demo project</span><button class="button outline small" data-restart>↻ Restart</button><button class="button outline small" data-fullscreen>⛶ Fullscreen</button><button class="button primary small" data-share="${esc(id)}">Share ↗</button></div></div><div class="below-today"><span>Think you can do better?</span><a href="#today">Try today's challenge ↗</a></div></div>`}
 async function mountPreview(kind){const iframe=app.querySelector('iframe');if(iframe){iframe.srcdoc=await api.getHtml(kind);}}
-async function render(){const myId=++state.renderId;const r=route();state.session=await api.getSession();state.projects=await api.listProjects();state.attempt=await api.getAttempt(state.challenge.id);let html=r.id?await detail(r.id):r.tab==='explore'?explore():r.tab==='profile'?await profile():today();if(myId!==state.renderId)return;app.innerHTML=html;document.body.classList.toggle('room-page',r.tab==='today'&&!r.id);document.body.classList.toggle('arcade-mode',(r.tab==='explore'||r.tab==='profile')&&!r.id);document.body.classList.toggle('community-page',r.tab==='explore'||r.tab==='profile');paintAgents(app);paintArcadeTitles(app);animateRoom(app);document.querySelectorAll('[data-nav]').forEach(a=>{const active=a.dataset.nav===r.tab;a.classList.toggle('active',active);active?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current')});accountButton.textContent=state.session?'@'+state.session.handle:'Sign in';if(r.id){const p=state.projects.find(p=>p.id===r.id);if(p)await mountPreview(p.kind)}else if(r.tab==='today'&&state.started&&state.attempt?.status==='complete'&&!state.loading)await mountPreview(state.attempt.kind)}
+async function render(){const myId=++state.renderId;const r=route();state.session=await api.getSession();state.projects=await api.listProjects();state.attempt=await api.getAttempt(state.challenge.id);let html=r.id?await detail(r.id):r.tab==='explore'?explore():r.tab==='profile'?await profile():today();if(myId!==state.renderId)return;app.innerHTML=html;document.body.classList.toggle('room-page',r.tab==='today'&&!r.id);document.body.classList.toggle('arcade-mode',(r.tab==='explore'||r.tab==='profile')&&!r.id);document.body.classList.toggle('community-page',r.tab==='explore'||r.tab==='profile');paintAgents(app);paintArcadeTitles(app);animateRoom(app);document.querySelectorAll('[data-nav]').forEach(a=>{const active=a.dataset.nav===r.tab;a.classList.toggle('active',active);active?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current')});updateAccountButton();if(r.id){const p=state.projects.find(p=>p.id===r.id);if(p)await mountPreview(p.kind)}else if(r.tab==='today'&&state.started&&state.attempt?.status==='complete'&&!state.loading)await mountPreview(state.attempt.kind)}
 function openModal(content,theme=''){const arcade=['arcade-auth','arcade-menu','arcade-settings'].includes(theme);dialog.classList.toggle('arcade-auth',arcade);dialog.classList.toggle('arcade-menu',theme==='arcade-menu');dialog.classList.toggle('arcade-settings',theme==='arcade-settings');if(arcade)dialog.setAttribute('aria-labelledby',theme==='arcade-auth'?'auth-title':'terminal-dialog-title');else dialog.removeAttribute('aria-labelledby');dc.innerHTML=content;paintAgents(dc);dialog.showModal()}
 function closeModal(){if(dialog.open)dialog.close()}
 function signIn(reason='header'){
   state.authReason=reason;
   const claim=reason==='claim';
-  openModal(`<div class="auth-marquee"><span>${claim?'SAVE GAME':'PLAYER LOGIN'}</span><button class="close" data-close aria-label="Close">×</button></div><div class="auth-bezel"><div class="auth-screen"><div class="auth-agents">${arcadeMascot('chatgpt','mascot-play')}${terminalMascot()}${arcadeMascot('claude','mascot-play delayed')}</div><h2 id="auth-title">${claim?'Save your creation':'Sign in to play'}</h2><p>${claim?'Claim your project and follow its ranking.':'Keep your projects and high scores in one place.'}</p><button class="button primary wide auth-continue" data-confirm-demo>Continue with demo account ▸</button><p class="auth-demo-note">Demo only · Google sign-in is not connected yet.</p><button class="text-button wide" data-close>Not now</button></div></div><div class="auth-base" aria-hidden="true"><div class="arcade-joystick"></div><div class="arcade-buttons"><i></i><i></i></div><span>●</span></div>`,'arcade-auth');
+  const google=Boolean(realAuth)&&!claim;
+  const buttons=google?`<button class="button primary wide auth-continue" data-google-signin>Continue with Google ▸</button><p class="auth-demo-note">Real account · Demo projects and votes remain local.</p>`:claim?`<button class="button primary wide auth-continue" data-confirm-demo>Continue with demo account ▸</button><p class="auth-demo-note">Demo only · This creation cannot be claimed by a real account yet.</p>`:`<p class="auth-demo-note">${authStatus==='loading'?'Account service is connecting. Try again shortly.':'Google sign-in is unavailable in this build.'}</p><button class="button outline wide auth-continue" data-confirm-demo>Continue with demo account ▸</button>`;
+  openModal(`<div class="auth-marquee"><span>${claim?'SAVE GAME':'PLAYER LOGIN'}</span><button class="close" data-close aria-label="Close">×</button></div><div class="auth-bezel"><div class="auth-screen"><div class="auth-agents">${arcadeMascot('chatgpt','mascot-play')}${terminalMascot()}${arcadeMascot('claude','mascot-play delayed')}</div><h2 id="auth-title">${claim?'Save your creation':'Sign in to play'}</h2><p>${claim?'Save your demo project on this device.':'Create or access your player account.'}</p>${buttons}<button class="text-button wide" data-close>Not now</button></div></div><div class="auth-base" aria-hidden="true"><div class="arcade-joystick"></div><div class="arcade-buttons"><i></i><i></i></div><span>●</span></div>`,'arcade-auth');
 }
 async function share(id){const p=await api.getProject(id);const url=new URL(location.href);url.hash='project/'+encodeURIComponent(id);if(p?.id.startsWith('local-')){toast('Local project links only work in this browser.');}try{if(navigator.share){await navigator.share({title:p.title,url:url.href});return}}catch(e){if(e.name==='AbortError')return}try{await navigator.clipboard.writeText(url.href);toast('Project link copied.')}catch{openModal(`<button class="close" data-close aria-label="Close">×</button><h2>Share project</h2><p>${p?.id.startsWith('local-')?'This link only works in the browser where it was made.':'Copy the project link.'}</p><input readonly value="${esc(url.href)}" onclick="this.select()"><button class="button outline wide" data-close>Done</button>`)}}
 async function saveMetadata(form){const f=new FormData(form);return api.saveDraft(state.challenge.id,{title:String(f.get('title')),description:String(f.get('description')),tags:tagsFrom(String(f.get('tags')||''))})}
 app.addEventListener('input',event=>{if(event.target.id==='prompt'){state.prompt=event.target.value;event.target.closest('form').querySelector('button[type=submit]').disabled=!state.prompt.trim();}});
 app.addEventListener('submit',async e=>{e.preventDefault();if(e.target.id==='prompt-form'){if(!state.prompt.trim())return;openModal('<button class="close" data-close aria-label="Close">×</button><h2>Ready to take your shot?</h2><p>This uses your single attempt for today. The demo returns a prebuilt project.</p><button class="button primary wide" data-confirm-generate>Take my shot ↗</button><button class="text-button wide" data-close>Keep editing</button>')}else if(e.target.id==='metadata'){try{state.attempt=await saveMetadata(e.target);if(!state.session||!state.attempt.claimed){signIn('claim')}else{await api.publish(state.challenge.id);toast('Project published in this browser.');await render()}}catch(err){toast(err.message)}}});
-accountButton.addEventListener('click',()=>state.session?navigate('profile'):signIn());
+accountButton.addEventListener('click',()=>realAccount||(!realAuth&&state.session)?navigate('profile'):signIn());
 document.addEventListener('click',async e=>{
  if(e.target.closest('[data-menu-nav]'))closeModal();
  const b=e.target.closest('button');if(!b)return;try{
@@ -141,6 +197,12 @@ document.addEventListener('click',async e=>{
 
   if(b.hasAttribute('data-close'))closeModal();
   else if(b.hasAttribute('data-confirm-generate')){closeModal();state.loading=true;const work=api.generate({challengeId:state.challenge.id,prompt:state.prompt});await render();try{await work;beep(780,.16);toast('Your demo project is ready.')}finally{state.loading=false;await render()}}
+  else if(b.hasAttribute('data-google-signin'))await beginGoogleSignIn(b);
+  else if(b.hasAttribute('data-real-signout')){
+    b.disabled=true;
+    try{await realAuth.signOut();setAccount(null);toast('Signed out of Google account.');await render()}
+    catch{b.disabled=false;toast('Could not sign out. Please try again.')}
+  }
   else if(b.hasAttribute('data-confirm-demo')){await api.signInDemo(state.challenge.id);closeModal();toast('Demo profile ready.');await render()}
   else if(b.hasAttribute('data-demo-signin'))signIn();
   else if(b.hasAttribute('data-signout')){await api.signOut();toast('Signed out of demo profile.');await render()}
@@ -159,3 +221,4 @@ window.addEventListener('hashchange',()=>{closeModal();render().then(()=>{window
 state.challenge=await api.getChallenge();
 await api.recoverAttempt(state.challenge.id);
 await render();
+void initializeAuth();

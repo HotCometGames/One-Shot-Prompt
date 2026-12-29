@@ -1,0 +1,215 @@
+// Cloudflare Worker API boundary. No browser can invoke privileged RPCs directly.
+const encoder = new TextEncoder();
+const hex = data => Array.from(new Uint8Array(data), n => n.toString(16).padStart(2, '0')).join('');
+const sha256 = async value => hex(await crypto.subtle.digest('SHA-256', typeof value === 'string' ? encoder.encode(value) : value));
+const b64 = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes))).replaceAll('+','-').replaceAll('/','_').replaceAll('=','');
+const unb64 = value => Uint8Array.from(atob(value.replaceAll('-','+').replaceAll('_','/')+'='.repeat((4-value.length%4)%4)), c=>c.charCodeAt(0));
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+class HttpError extends Error { constructor(status,message) { super(message);this.status=status; } }
+const bad = (status,message) => { throw new HttpError(status,message); };
+const uuid = value => typeof value==='string' && UUID.test(value) ? value : bad(400,'Invalid identifier.');
+const int = (value, fallback, max) => value==null ? fallback : /^[0-9]+$/.test(String(value)) ? Math.min(Number(value),max) : bad(400,'Invalid pagination.');
+const json = (data,status=200,headers={}) => new Response(JSON.stringify(data),{status,headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff',...headers}});
+const safeProject = ({id,slug,challenge_id,title,description,visibility,moderation_status,published_at}) => ({id,slug,challengeId:challenge_id,title,description,visibility,moderationStatus:moderation_status,publishedAt:published_at});
+const safeAttempt = a => a ? {id:a.id,challengeId:a.challenge_id,status:a.status,claimed:a.claimed??!!a.user_id,title:a.title??a.draft_title,description:a.description??a.draft_description,tags:a.tags??a.draft_tags,publishedId:a.published_id??null} : null;
+
+function allowedOrigins(env) { return (env.ALLOWED_ORIGINS||'').split(',').map(x=>x.trim()).filter(Boolean); }
+function service(env) {
+  const publicKey=env.SUPABASE_PUBLISHABLE_KEY||env.SUPABASE_ANON_KEY;
+  const serverKey=env.SUPABASE_SECRET_KEY||env.SUPABASE_SERVICE_ROLE_KEY;
+  if(!env.SUPABASE_URL||!serverKey||!publicKey) bad(503,'Backend is not configured.');
+  const root=env.SUPABASE_URL.replace(/\/$/,'');
+  // New secret keys aren't JWTs; use apikey only. Legacy service_role JWTs
+  // continue to require their existing Bearer header.
+  const headers={apikey:serverKey,'Content-Type':'application/json',...(env.SUPABASE_SECRET_KEY?{}:{Authorization:'Bearer '+serverKey})};
+  async function call(path,options={}) {
+    const res=await fetch(root+path,{...options,headers:{...headers,...options.headers}});
+    const data=await res.json().catch(()=>null);
+    if(!res.ok) {
+      // Never relay internal SQL diagnostics, raw credentials, or object keys to clients.
+      const code=data?.code;
+      if(code==='23505') bad(409,'This operation already exists or the username is taken.');
+      if(code==='42501') bad(403,'Not authorized.');
+      if(code==='22023'||code==='23514'||code==='22P02') bad(400,'Invalid input.');
+      if(code==='P0001') bad(409,'Operation is unavailable in its current state.');
+      bad(502,'Database operation failed.');
+    }
+    return data;
+  }
+  return {
+    rpc:(name,args={})=>call('/rest/v1/rpc/'+name,{method:'POST',body:JSON.stringify(args)}),
+    rows:(table,query)=>call('/rest/v1/'+table+'?'+new URLSearchParams(query)),
+    async user(token) {
+      if(!token) return null;
+      const res=await fetch(root+'/auth/v1/user',{headers:{apikey:publicKey,Authorization:'Bearer '+token}});
+      if(!res.ok) { if(res.status===401||res.status===403) bad(401,'Sign in again.');bad(502,'Authentication unavailable.'); }
+      const user=await res.json();
+      if(!UUID.test(user.id)||user.is_anonymous) bad(401,'Registered account required.');
+      return user.id;
+    },
+
+  };
+}
+async function hmac(env) {
+  if(!env.GUEST_SIGNING_SECRET||env.GUEST_SIGNING_SECRET.length<32) bad(503,'Guest sessions are not configured.');
+  return crypto.subtle.importKey('raw',encoder.encode(env.GUEST_SIGNING_SECRET),{name:'HMAC',hash:'SHA-256'},false,['sign','verify']);
+}
+async function issueGuest(db,env) {
+  const expires=Date.now()+24*60*60*1000;
+  const payload=b64(encoder.encode(JSON.stringify({nonce:b64(crypto.getRandomValues(new Uint8Array(32))),expires})));
+  const signature=b64(await crypto.subtle.sign('HMAC',await hmac(env),encoder.encode(payload)));
+  const token=payload+'.'+signature;
+  await db.rpc('open_guest',{p_token_hash:await sha256(token)});
+  return {token,expiresAt:new Date(expires).toISOString()};
+}
+async function guestIdentity(request,db,env) {
+  const token=request.headers.get('X-Guest-Token');
+  if(!token) return null;
+  if(token.length>512||!/^[-_A-Za-z0-9]+\.[-_A-Za-z0-9]+$/.test(token)) bad(401,'Guest session expired or invalid.');
+  const [payload,signature]=token.split('.');
+  let info,valid;
+  try { info=JSON.parse(new TextDecoder().decode(unb64(payload))); valid=await crypto.subtle.verify('HMAC',await hmac(env),unb64(signature),encoder.encode(payload)); }
+  catch { bad(401,'Guest session expired or invalid.'); }
+  if(!valid||!Number.isFinite(info.expires)||info.expires<=Date.now()) bad(401,'Guest session expired or invalid.');
+  const rows=await db.rows('guest_sessions',{select:'id,expires_at,claimed_by',token_hash:'eq.'+await sha256(token),limit:'1'});
+  const g=rows[0];
+  if(!g||Date.parse(g.expires_at)<=Date.now()) bad(401,'Guest session expired or invalid.');
+  return g;
+}
+async function limit(request,env,kind) {
+  // Fail closed until a trusted rate-limiter is wired. Never trust forwarded IP supplied by a browser.
+  const ip=request.headers.get('CF-Connecting-IP');
+  if(!env.API_RATE_LIMITER||!ip) bad(503,'Rate limiting is not configured.');
+  const result=await env.API_RATE_LIMITER.limit({key:kind+':'+ip});
+  if(!result.success) bad(429,'Too many requests. Try again later.');
+}
+async function body(request) {
+  if(!request.headers.get('Content-Type')?.startsWith('application/json')) bad(415,'JSON required.');
+  const reader=request.body?.getReader(); if(!reader) bad(400,'Missing body.');
+  const decoder=new TextDecoder(); let size=0,out='';
+  while(true){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>8192){await reader.cancel();bad(413,'Request too large.');}out+=decoder.decode(value,{stream:true});}
+  try { const parsed=JSON.parse(out+decoder.decode());if(!parsed||Array.isArray(parsed)||typeof parsed!=='object')throw Error();return parsed; }
+  catch { bad(400,'Invalid JSON.'); }
+}
+async function handle(request,env) {
+  const url=new URL(request.url), path=url.pathname.replace(/\/$/,'')||'/', method=request.method;
+  if(path==='/health'&&method==='GET') return json({ok:true,mode:'foundation',generationEnabled:false});
+  const db=service(env);
+  const authorization=request.headers.get('Authorization');
+  if(authorization&&!authorization.startsWith('Bearer ')) bad(401,'Invalid authorization.');
+  const user=await db.user(authorization?.slice(7));
+  const requireUser=()=>user||bad(401,'Sign in required.');
+  const identity=async()=>{
+    if(user) return {p_user:user,p_guest:null};
+    const guest=await guestIdentity(request,db,env);
+    if(!guest||guest.claimed_by) bad(401,'Guest session required.');
+    return {p_user:null,p_guest:guest.id};
+  };
+  if(method==='GET'&&path==='/challenge') {
+    const [c]=await db.rpc('current_challenge');
+    return json(c?{id:c.id,number:c.challenge_number,title:c.title,description:c.description,startsAt:c.starts_at,endsAt:c.ends_at,votingEndsAt:c.voting_ends_at,promptLimit:c.prompt_limit}:null);
+  }
+  if(method==='GET'&&path==='/session') {
+    if(!user)return json(null);
+    const [profile]=await db.rows('profiles',{select:'id,username,avatar_url',id:'eq.'+user,limit:'1'});
+    return json(profile?{id:profile.id,username:profile.username,avatar:profile.avatar_url}:null);
+  }
+  if(method==='POST'&&path==='/guest') {
+    if(user)bad(409,'Already signed in.');
+    await limit(request,env,'guest');return json(await issueGuest(db,env),201);
+  }
+  if(method==='GET'&&path==='/attempt') {
+    const args=await identity();
+    return json(safeAttempt(await db.rpc('get_attempt',{...args,p_challenge:uuid(url.searchParams.get('challengeId'))})));
+  }
+  if(method==='POST'&&path==='/generate') {
+    // Do not consume a shot until a real inference provider and isolated storage are configured.
+    bad(503,'Real AI generation is not connected yet.');
+  }
+  if(method==='POST'&&path==='/claim') {
+    requireUser();await limit(request,env,'write');
+    const data=await body(request), guest=await guestIdentity(request,db,env);
+    if(!guest)bad(401,'Original guest token required.');
+    return json(await db.rpc('claim_guest',{p_user:user,p_guest:guest.id,p_challenge:uuid(data.challengeId)}));
+  }
+  if(method==='POST'&&path==='/draft') {
+    await limit(request,env,'write');
+    const data=await body(request),args=await identity();
+    if(typeof data.title!=='string'||typeof data.description!=='string'||!Array.isArray(data.tags)||data.tags.length>5||data.tags.some(t=>typeof t!=='string'||t.length>100))bad(400,'Invalid metadata.');
+    return json(safeAttempt(await db.rpc('save_draft',{...args,p_challenge:uuid(data.challengeId),p_title:data.title,p_description:data.description,p_tags:data.tags})));
+  }
+  if(method==='POST'&&path==='/project/save') {
+    requireUser();await limit(request,env,'write');
+    if(!env.HTML_BUCKET)bad(503,'Durable HTML storage is not connected.');
+    const data=await body(request),challenge=uuid(data.challengeId);
+    const [a]=await db.rows('attempts',{select:'id,result_storage_key,result_hash,result_size_bytes',user_id:'eq.'+user,challenge_id:'eq.'+challenge,status:'eq.completed',limit:'1'});
+    if(!a)bad(409,'No completed result.');
+    const obj=await env.HTML_BUCKET.get(a.result_storage_key);
+    if(!obj||obj.size!==a.result_size_bytes||await sha256(await obj.arrayBuffer())!==a.result_hash)bad(409,'Verified result is unavailable.');
+    return json(safeProject(await db.rpc('save_project',{p_user:user,p_challenge:challenge})));
+  }
+  if(method==='POST'&&path==='/project/publish') {
+    requireUser();await limit(request,env,'write');
+    // Do not expose generated content until an isolated content origin is deployed.
+    if(!env.CONTENT_ORIGIN||!env.HTML_BUCKET)bad(503,'Publishing is not enabled.');
+    const data=await body(request);
+    return json(safeProject(await db.rpc('publish_project',{p_user:user,p_project:uuid(data.projectId)})));
+  }
+  if(method==='GET'&&path==='/projects') {
+    const sort=url.searchParams.get('sort')||'recent', challenge=url.searchParams.get('challengeId');
+    if(!['recent','trending','daily','all-time'].includes(sort))bad(400,'Invalid sort.');
+    return json(await db.rpc('explore_projects',{p_user:user,p_sort:sort,p_tag:url.searchParams.get('tag'),p_challenge:challenge?uuid(challenge):null,p_limit:int(url.searchParams.get('limit'),20,50),p_offset:int(url.searchParams.get('offset'),0,10000)}));
+  }
+  if(method==='GET'&&path==='/project') {
+    const slug=url.searchParams.get('id');
+    if(!slug||!/^[-a-f0-9]{32,36}$/i.test(slug))bad(400,'Invalid project identifier.');
+    const card=await db.rpc('get_public_project',{p_slug:slug,p_user:user});
+    if(!card)bad(404,'Project not found.');return json(card);
+  }
+  if(method==='POST'&&path==='/vote') {
+    requireUser();await limit(request,env,'write');
+    const data=await body(request);if(typeof data.liked!=='boolean')bad(400,'liked must be boolean.');
+    return json(await db.rpc('set_vote',{p_user:user,p_project:uuid(data.projectId),p_liked:data.liked}));
+  }
+  if(method==='POST'&&path==='/play') {
+    await limit(request,env,'play');const data=await body(request),args=await identity();
+    await hmac(env);
+    const visitor=await sha256(env.GUEST_SIGNING_SECRET+':play:'+new Date().toISOString().slice(0,10)+':'+(args.p_user||args.p_guest));
+    return json({counted:await db.rpc('record_play',{p_project:uuid(data.projectId),p_visitor_hash:visitor})});
+  }
+  if(method==='GET'&&path==='/profile') {
+    requireUser();return json(await db.rpc('profile_summary',{p_user:user,p_limit:int(url.searchParams.get('limit'),20,50),p_offset:int(url.searchParams.get('offset'),0,10000)}));
+  }
+  if(method==='POST'&&path==='/profile/username') {
+    requireUser();await limit(request,env,'write');const data=await body(request);
+    if(typeof data.username!=='string'||!/^([a-z0-9_]{3,32})$/i.test(data.username.trim()))bad(400,'Use 3–32 letters, digits or underscores.');
+    return json(await db.rpc('update_profile',{p_user:user,p_username:data.username}));
+  }
+  if(method==='POST'&&path==='/report') {
+    requireUser();await limit(request,env,'write');const data=await body(request);
+    if(typeof data.reason!=='string'||!data.reason.trim()||data.reason.length>500)bad(400,'Invalid report.');
+    return json({id:await db.rpc('report_project',{p_user:user,p_project:uuid(data.projectId),p_reason:data.reason})});
+  }
+  if(method==='POST'&&path==='/project/delete') {
+    requireUser();await limit(request,env,'write');const data=await body(request);
+    return json({deleted:await db.rpc('delete_project',{p_user:user,p_project:uuid(data.projectId)})});
+  }
+  if(method==='POST'&&path==='/account/delete') {
+    // Requires recent re-authentication and snapshot-safe account deletion workflow in a later phase.
+    bad(503,'Account deletion workflow is not connected yet.');
+  }
+  bad(404,'Unknown endpoint.');
+}
+export default {
+  async fetch(request,env) {
+    const origin=request.headers.get('Origin'), allowed=origin&&allowedOrigins(env).includes(origin);
+    if(origin&&!allowed)return json({error:'Origin not allowed.'},403);
+    const cors=allowed?{'Access-Control-Allow-Origin':origin,'Vary':'Origin','Access-Control-Allow-Methods':'GET, POST, OPTIONS','Access-Control-Allow-Headers':'Authorization, Content-Type, X-Guest-Token'}:{};
+    if(request.method==='OPTIONS')return new Response(null,{status:204,headers:cors});
+    let response;
+    try { response=await handle(request,env); }
+    catch(error) { response=json({error:error instanceof HttpError?error.message:'Unexpected backend error.'},error instanceof HttpError?error.status:500); }
+    const headers=new Headers(response.headers);for(const [k,v] of Object.entries(cors))headers.set(k,v);
+    return new Response(response.body,{status:response.status,headers});
+  }
+};

@@ -1,0 +1,14 @@
+# GitHub Pages hosts the static app only. The backend is version-controlled,
+# but these implementation files and development metadata need not be served.
+exclude:
+  - backend
+  - supabase
+  - scripts
+  - tests
+  - node_modules
+  - package.json
+  - package-lock.json
+  - serve.mjs
+  - README.md
+  - PRODUCT_DESIGN.md
+  - .env.example

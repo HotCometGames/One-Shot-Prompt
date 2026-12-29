@@ -3,3 +3,10 @@ node_modules/
 .env*
 test-results/
 screenshots/
+!.env.example
+src/generated/*
+!src/generated/supabase-client.js
+supabase/.temp/
+supabase/.branches/
+supabase/signing_keys.json
+supabase/signing_keys*.json
