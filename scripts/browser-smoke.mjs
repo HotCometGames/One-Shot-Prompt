@@ -31,7 +31,7 @@ try{
       await page.evaluate(name=>{window.__mockName=name;sessionStorage.setItem('mock_username',name)},username);
       return route.fulfill({json:{id:'test-user',username:mockName},headers});
     });
-    await page.goto(base);
+    await page.goto(base+'?demo=1');
     await page.getByRole('button',{name:'START PROMPT'}).click();
     await page.locator('#prompt').fill('Make a game.');
     await page.getByRole('button',{name:'Send prompt'}).click();
@@ -41,7 +41,7 @@ try{
     assert.match(await page.locator('.demo-note').innerText(),/Demo result/);
     await page.getByRole('link',{name:'Profile'}).click();
     await page.getByRole('button',{name:'Sign in with Google'}).click();
-    await page.getByRole('button',{name:'Continue with Google'}).click();
+    await page.locator('#release-eligibility').selectOption('adult');await page.getByRole('button',{name:'Continue to Google'}).click();await page.getByRole('button',{name:'Continue with Google'}).click();
     await page.getByRole('heading',{name:'CHOOSE YOUR USERNAME'}).waitFor();
     await page.getByRole('link',{name:'Explore'}).click();
     await page.getByRole('heading',{name:'CHOOSE YOUR USERNAME'}).waitFor();
@@ -201,7 +201,7 @@ try{
     await stagingPage.getByRole('heading',{name:'Private staging test'}).waitFor();
     assert.equal(await stagingPage.getByRole('button',{name:'START PROMPT'}).count(),0);
     await stagingPage.getByRole('button',{name:'Sign in with Google'}).click();
-    await stagingPage.getByRole('button',{name:'Continue with Google'}).click();
+    await stagingPage.locator('#release-eligibility').selectOption('adult');await stagingPage.getByRole('button',{name:'Continue to Google'}).click();await stagingPage.getByRole('button',{name:'Continue with Google'}).click();
     await stagingPage.getByRole('button',{name:'Refresh access'}).waitFor();
     assert.equal(await stagingPage.getByRole('button',{name:'START PROMPT'}).count(),0);
     assert.equal(testProviderCalls,0);

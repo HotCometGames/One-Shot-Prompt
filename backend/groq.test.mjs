@@ -193,3 +193,34 @@ test('friends generation is separately gated by exact challenge and operator enr
    assert.equal(calls,0);
  }finally{globalThis.fetch=original;}
 });
+test('public guest release demands US request, consent, eligible band and signed opaque guest; sends no network or identity to provider',async()=>{
+ const original=globalThis.fetch;let calls=0,reserves=0;let tokenHash;
+ const publicEnv={...env,INFERENCE_CALLBACK_SECRET:undefined,GROQ_TESTER_USER_ID:undefined,GROQ_PUBLIC_BETA_ENABLED:'true',PUBLIC_BETA_CHALLENGE_ID:cid,PUBLIC_BETA_EXPIRES_AT:new Date(Date.now()+1800000).toISOString().replace(/\.\d{3}Z$/,'Z'),HTML_BUCKET:{put:async()=>({})}};
+ const make=(path,data,country='US',token)=>{const req=new Request('https://api.example'+path,{method:'POST',headers:{Origin:'https://game.example','CF-Connecting-IP':'192.0.2.1','Content-Type':'application/json',...(token?{'X-Guest-Token':token}:{})},body:JSON.stringify(data)});Object.defineProperty(req,'cf',{value:{country}});return req;};
+ const responseHtml='<html><button>Start</button><script>let score=0;</script></html>';
+ globalThis.fetch=async(url,options)=>{
+  const u=new URL(url),data=options.body?JSON.parse(options.body):null;
+  if(u.hostname==='api.groq.com'){calls++;assert.ok(data.messages[1].content.endsWith('Create a maze game with a star and restart.'));assert.doesNotMatch(options.body,/192\.0\.2\.1|guest-token|network_digest|eligibility/);return json({...good,choices:[{finish_reason:'stop',message:{content:responseHtml}}]});}
+  if(u.pathname==='/rest/v1/rpc/open_guest'){tokenHash=data.p_token_hash;return json({id});}
+  if(u.pathname==='/rest/v1/guest_sessions')return json([{id,expires_at:new Date(Date.now()+60000).toISOString(),claimed_by:null}]);
+  if(u.pathname==='/rest/v1/rpc/current_challenge')return json([{id:cid,prompt_limit:600}]);
+  if(u.pathname==='/rest/v1/challenges')return json([{title:'Public creative beta v1',model_configs:config}]);
+  if(u.pathname==='/rest/v1/rpc/reserve_release_groq_attempt'){reserves++;assert.equal(data.p_user,null);assert.equal(data.p_guest,id);assert.match(data.p_network_digest,/^[a-f0-9]{64}$/);assert.doesNotMatch(data.p_network_digest,/192\.0\.2\.1/);return json({attempt:{id,challenge_id:cid,status:'generating'},dispatch_before:new Date(Date.now()+15000).toISOString()});}
+  if(u.pathname==='/rest/v1/rpc/finish_groq_usage')return json({state:'success'});
+  if(u.pathname==='/rest/v1/rpc/finish_generation')return json({id,challenge_id:cid,status:'completed'});
+  throw Error(url);
+ };
+ try{
+  const consent={consent:'guest-release-v1',eligibility:'adult'};
+  assert.equal((await worker.fetch(make('/guest',{...consent,eligibility:'under13'}),publicEnv)).status,403);
+  assert.equal((await worker.fetch(make('/guest',consent,'CA'),publicEnv)).status,403);
+  assert.equal(tokenHash,undefined);
+  const guest=await worker.fetch(make('/guest',consent),publicEnv);assert.equal(guest.status,201);const token=(await guest.json()).token;
+  const payload={...consent,challengeId:cid,prompt:'Create a maze game with a star and restart.'};
+  assert.equal((await worker.fetch(make('/generate',{...payload,consent:'wrong'},'US',token),publicEnv)).status,403);
+  assert.equal((await worker.fetch(make('/generate',payload,'CA',token),publicEnv)).status,503);
+  assert.equal((await worker.fetch(make('/generate',payload,'US','bad-token'),publicEnv)).status,401);
+  assert.equal(calls,0);assert.equal(reserves,0);
+  assert.equal((await worker.fetch(make('/generate',payload,'US',token),publicEnv)).status,201);assert.equal(calls,1);assert.equal(reserves,1);
+ }finally{globalThis.fetch=original;}
+});

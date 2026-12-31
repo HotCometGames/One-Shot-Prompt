@@ -24,5 +24,7 @@ try{
  console.log('PASS username onboarding, collision, rename, permissions, suspension');
  await db.exec(await readFile(join(root,'supabase/tests/friends_beta.sql'),'utf8'));
  console.log('PASS friends beta verified votes, cross-account state, reports, removal and grants');
+ await db.exec(await readFile(join(root,'supabase/tests/guest_release.sql'),'utf8'));
+ console.log('PASS release network replay prevention, guest claim, review and persisted voting');
 }catch(e){console.error('FAILED',e.message,e.code,e.detail,e.where,e.position);process.exitCode=1}
 finally{await db.close()}

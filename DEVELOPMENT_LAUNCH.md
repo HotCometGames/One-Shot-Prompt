@@ -380,3 +380,59 @@ never reset attempts or budget ledger. An eligibility record alone is not
 authorization to enable service. No unrestricted public generation or
 publication; any public generated project requires separate reviewed workflow
 and approval rather than reusing private-test data.
+
+### Clean-root guest-first release (staging, real inference disabled)
+
+The same Pages root (no query string) now opens Today. Explore merges
+reviewed approved projects and clearly labeled starter games, with real likes.
+If a valid release challenge is active and provider explicitly enabled, a
+guest can create, privately preview, enter screened metadata, then choose
+Google sign-in to claim and submit for moderator review. Account creation is
+not required before generation. The prior private-test outputs remain private.
+
+The new release migration adds a transactional keyed network digest ledger,
+not raw IPs (IPv4 address or normalized IPv6 /64; applies to both guest and
+registered attempts). One network/challenge may reserve once, so clearing
+cookies does not reset the allowance; this may limit households sharing a
+network. The DB still atomically enforces the one-attempt identity and shared
+4/10 requests, 6500/40000 reserved tokens. No bypass by rotating guest tickets;
+cross-network abuse remains possible but the global cap is hard.
+Network digests expire 24h after challenge end; operator calls the service-only
+`purge_expired_release_networks()` after expiry. Guest tokens expire 24h;
+run existing bounded expiry and reference-safe private storage cleanup as
+scheduled. Do not erase budget history.
+
+Public creation Pilot gates: exact challenge title `Public creative beta v1`,
+`PUBLIC_BETA_CHALLENGE_ID`, `PUBLIC_BETA_EXPIRES_AT` canonical UTC seconds <=60min,
+`GROQ_PUBLIC_BETA_ENABLED` plus `GROQ_ENABLED`,
+`GENERATION_ENABLED`, and `GROQ_FREE_PLAN_CONFIRMED` all explicitly enabled only
+after verified administrator review. Friends/private flags remain off.
+Cloudflare Worker uses trusted request.cf.country to restrict creation to US.
+Missing/other countries fail closed; no user address sent to Groq. Server
+validates consent version, eligible response, restricted vocabulary, exact
+challenge and signed guest identity before quota. The browser asks neutral
+eligibility categories before initial sign-in or provider submission, retains
+a session-only eligibility decision to prevent simple back-button changes,
+and permits ineligible visitors to play reviewed starters. The age screen is
+self-attested; it is not verifiable age or guardian consent. Direct identity
+provider APIs cannot independently validate age. Administrator must
+determine audience, jurisdiction, actual permission requirements and
+appropriate verification (including verifiable parental consent wherever
+required) before real public creation; do not claim COPPA compliance merely
+because this form exists. Refer to
+[FTC COPPA guidance](https://www.ftc.gov/business-guidance/resources/complying-coppa-frequently-asked-questions)
+and [Groq agreement §§6.2–6.3](https://console.groq.com/docs/legal/services-agreement).
+No under-13 creation/sign-in in the intended UI, no ads, data sales or
+training use by the application. Link the public privacy notice; confirm an
+approved public operator contact, reporting/removal handling and retention
+process before wider activation. The account removal request queue is
+authenticated and service-only; operator verifies requests and performs actual
+removal, which is not automatic. No fake votes or public private-test entries.
+
+The local mocked browser test exercises clean-root underage denial without
+a token or inference, eligible guest generation, sandbox preview, Google
+claim, private review, approved project visibility and likes. Embedded SQL
+tests network reset denial and unchanged quota, cross-user claim, pending
+review/public after approval, duplicate vote prevention and removal requests.
+Real public provider inference remains disabled until those operator gates
+are confirmed and a cleanup schedule is set.

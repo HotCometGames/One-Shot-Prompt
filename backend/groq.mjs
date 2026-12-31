@@ -26,8 +26,12 @@ export function friendsTestWindow(env,now=Date.now()){
   const end=Date.parse(env.FRIENDS_BETA_EXPIRES_AT||'');
   return env.GROQ_FRIENDS_BETA_ENABLED==='true'&&uuid.test(env.FRIENDS_BETA_CHALLENGE_ID||'')&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(env.FRIENDS_BETA_EXPIRES_AT||'')&&end>now&&end-now<=3600000;
 }
+export function releaseTestWindow(env,now=Date.now()){
+ const end=Date.parse(env.PUBLIC_BETA_EXPIRES_AT||'');
+ return env.GROQ_PUBLIC_BETA_ENABLED==='true'&&uuid.test(env.PUBLIC_BETA_CHALLENGE_ID||'')&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(env.PUBLIC_BETA_EXPIRES_AT||'')&&end>now&&end-now<=3600000;
+}
 export function groqReady(env){
-  return (groqTestWindow(env)||friendsTestWindow(env))&&baseGenerationReady(env)&&dailyCap(env)<=10&&env.GROQ_ENABLED==='true'
+  return (groqTestWindow(env)||friendsTestWindow(env)||releaseTestWindow(env))&&baseGenerationReady(env)&&dailyCap(env)<=10&&env.GROQ_ENABLED==='true'
     &&env.GROQ_FREE_PLAN_CONFIRMED==='true'&&typeof env.GROQ_API_KEY==='string'&&env.GROQ_API_KEY.length>=20&&!!groqLimits(env);
 }
 export function eligibleGroqConfig(config){

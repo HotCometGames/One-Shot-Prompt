@@ -1,3 +1,29 @@
+// src/release-consent.js
+var RELEASE_CONSENT = "guest-release-v1";
+var RELEASE_TITLE = "Public creative beta v1";
+var ELIGIBLE_BANDS = Object.freeze(["adult", "teen-with-guardian-permission"]);
+var eligibleBand = (value) => ELIGIBLE_BANDS.includes(value);
+
+// backend/network-guard.mjs
+function networkPrefix(ip) {
+  if (typeof ip !== "string" || ip.length > 64) throw Error("Network unavailable.");
+  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(ip)) {
+    const parts2 = ip.split(".").map(Number);
+    if (parts2.some((n) => n > 255)) throw Error("Network unavailable.");
+    return "v4:" + parts2.join(".");
+  }
+  if (/^::ffff:\d{1,3}(?:\.\d{1,3}){3}$/i.test(ip)) return networkPrefix(ip.slice(7));
+  if (!/^[0-9a-f:]+$/i.test(ip) || ip.includes(":::")) throw Error("Network unavailable.");
+  const [left, right, ...extra] = ip.toLowerCase().split("::");
+  if (extra.length) throw Error("Network unavailable.");
+  const l = left ? left.split(":") : [], r = right ? right.split(":") : [];
+  const parts = right !== void 0 ? [...l, ...Array(8 - l.length - r.length).fill("0"), ...r] : l;
+  if (parts.length !== 8 || parts.some((p) => !/^[0-9a-f]{1,4}$/.test(p))) throw Error("Network unavailable.");
+  const norm = parts.map((p) => p.padStart(4, "0"));
+  if (norm.slice(0, 5).every((p) => p === "0000") && norm[5] === "ffff") return networkPrefix([parseInt(norm[6].slice(0, 2), 16), parseInt(norm[6].slice(2), 16), parseInt(norm[7].slice(0, 2), 16), parseInt(norm[7].slice(2), 16)].join("."));
+  return "v6:" + norm.slice(0, 4).join(":");
+}
+
 // backend/beta-output.mjs
 function screenBetaOutput(html) {
   if (typeof html !== "string" || !/<script(?:\s|>)/i.test(html) || !/<(?:canvas|button|div|svg)(?:\s|>)/i.test(html)) throw Error("Interactive game markup required.");
@@ -140,8 +166,12 @@ function friendsTestWindow(env, now = Date.now()) {
   const end = Date.parse(env.FRIENDS_BETA_EXPIRES_AT || "");
   return env.GROQ_FRIENDS_BETA_ENABLED === "true" && uuid.test(env.FRIENDS_BETA_CHALLENGE_ID || "") && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(env.FRIENDS_BETA_EXPIRES_AT || "") && end > now && end - now <= 36e5;
 }
+function releaseTestWindow(env, now = Date.now()) {
+  const end = Date.parse(env.PUBLIC_BETA_EXPIRES_AT || "");
+  return env.GROQ_PUBLIC_BETA_ENABLED === "true" && uuid.test(env.PUBLIC_BETA_CHALLENGE_ID || "") && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(env.PUBLIC_BETA_EXPIRES_AT || "") && end > now && end - now <= 36e5;
+}
 function groqReady(env) {
-  return (groqTestWindow(env) || friendsTestWindow(env)) && baseGenerationReady(env) && dailyCap(env) <= 10 && env.GROQ_ENABLED === "true" && env.GROQ_FREE_PLAN_CONFIRMED === "true" && typeof env.GROQ_API_KEY === "string" && env.GROQ_API_KEY.length >= 20 && !!groqLimits(env);
+  return (groqTestWindow(env) || friendsTestWindow(env) || releaseTestWindow(env)) && baseGenerationReady(env) && dailyCap(env) <= 10 && env.GROQ_ENABLED === "true" && env.GROQ_FREE_PLAN_CONFIRMED === "true" && typeof env.GROQ_API_KEY === "string" && env.GROQ_API_KEY.length >= 20 && !!groqLimits(env);
 }
 function eligibleGroqConfig(config) {
   return config?.provider === "groq" && models.has(config.model_name) && config.model_revision === "provider-managed" && config.system_prompt_version === SYSTEM_PROMPT_VERSION && bounded(config.max_output_tokens, 1, 4e3) > 0 && bounded(config.max_html_bytes, 1, 32768) > 0 && bounded(config.max_generation_seconds, 1, 60) > 0;
@@ -439,15 +469,17 @@ async function handle(request, env) {
     const [eligibility] = await db.rows("friends_beta_eligibility", { select: "enabled,expires_at", user_id: "eq." + user, challenge_id: "eq." + challengeId, limit: "1" });
     return eligibility?.enabled === true && Date.parse(eligibility.expires_at) > Date.now();
   };
-  const allowedTester = async (challengeId, model) => model?.title === friendTitle ? friendAuthorized(challengeId, model) : stagingTester(challengeId);
-  const betaEnabled = (model) => env.GROQ_PRIVATE_BETA_ENABLED === "true" && model?.title === BETA_CHALLENGE.title || env.GROQ_FRIENDS_BETA_ENABLED === "true" && model?.title === friendTitle;
+  const isPublicRelease = (model) => model?.title === RELEASE_TITLE;
+  const publicReady = (challengeId, model) => isPublicRelease(model) && releaseTestWindow(env) && challengeId === env.PUBLIC_BETA_CHALLENGE_ID && request.cf?.country === "US";
+  const allowedTester = async (challengeId, model) => isPublicRelease(model) ? publicReady(challengeId, model) : model?.title === friendTitle ? friendAuthorized(challengeId, model) : stagingTester(challengeId);
+  const betaEnabled = (model) => isPublicRelease(model) && env.GROQ_PUBLIC_BETA_ENABLED === "true" || env.GROQ_PRIVATE_BETA_ENABLED === "true" && model?.title === BETA_CHALLENGE.title || env.GROQ_FRIENDS_BETA_ENABLED === "true" && model?.title === friendTitle;
   const requireGroqTester = async (challengeId, model) => {
     if (!await allowedTester(challengeId, model)) bad(403, "This private staging test is not available to this account.");
   };
   const enforcePrivateTest = async (challengeId) => {
     const model = await dailyModel(db, challengeId);
     if (!model?.model_configs?.provider) bad(404, "Challenge unavailable.");
-    if (model.model_configs.provider === "groq") await requireGroqTester(challengeId, model);
+    if (model.model_configs.provider === "groq" && !isPublicRelease(model)) await requireGroqTester(challengeId, model);
     return model;
   };
   const identity = async () => {
@@ -477,8 +509,8 @@ async function handle(request, env) {
     const [c] = await db.rpc("current_challenge");
     if (!c) return json(null);
     const daily = await dailyModel(db, c.id), config = daily?.model_configs;
-    if (config?.provider === "groq" && !await allowedTester(c.id, daily)) return json(null);
-    return json({ id: c.id, number: c.challenge_number, title: c.title, description: c.description, startsAt: c.starts_at, endsAt: c.ends_at, votingEndsAt: c.voting_ends_at, promptLimit: c.prompt_limit, provider: config?.provider ?? null, model: config?.model_name ?? null, generationEnabled: Boolean(pinnedReady(env, config) && !(daily?.title === BETA_CHALLENGE.title && !betaEnabled(daily))), ...config?.provider === "groq" && betaEnabled(daily) ? { privateBeta: true } : {} });
+    if (config?.provider === "groq" && !isPublicRelease(daily) && !await allowedTester(c.id, daily)) return json(null);
+    return json({ id: c.id, number: c.challenge_number, title: c.title, description: c.description, startsAt: c.starts_at, endsAt: c.ends_at, votingEndsAt: c.voting_ends_at, promptLimit: c.prompt_limit, provider: config?.provider ?? null, model: config?.model_name ?? null, generationEnabled: Boolean(pinnedReady(env, config) && (!isPublicRelease(daily) || publicReady(c.id, daily)) && !(daily?.title === BETA_CHALLENGE.title && !betaEnabled(daily))), ...isPublicRelease(daily) ? { publicRelease: true, privateBeta: true } : config?.provider === "groq" && betaEnabled(daily) ? { privateBeta: true } : {} });
   }
   if (method === "GET" && path === "/session") {
     if (!user) return json(null);
@@ -487,6 +519,11 @@ async function handle(request, env) {
   }
   if (method === "POST" && path === "/guest") {
     if (user) bad(409, "Already signed in.");
+    if (releaseTestWindow(env)) {
+      if (request.cf?.country !== "US") bad(403, "This creation pilot is limited to the United States.");
+      const data = await body(request);
+      if (data.consent !== RELEASE_CONSENT || !eligibleBand(data.eligibility)) bad(403, "Confirm eligibility and privacy before creating.");
+    } else if (env.WORKER_MODE === "api" && !enabled(env)) bad(503, "Guest creation is paused.");
     await limit(request, env, "guest");
     return json(await issueGuest(db, env), 201);
   }
@@ -505,9 +542,12 @@ async function handle(request, env) {
     if (!pinnedReady(env, config)) bad(503, "The pinned daily model is not configured. No attempt consumed.");
     if (config.provider === "groq") {
       if ([BETA_CHALLENGE.title, friendTitle].includes(model.title) && !betaEnabled(model)) bad(503, "Private creative beta is disabled.");
-      await requireGroqTester(challengeId, model);
+      if (isPublicRelease(model)) {
+        if (!publicReady(challengeId, model)) bad(503, "Public creation is paused.");
+        if (data.consent !== RELEASE_CONSENT || !eligibleBand(data.eligibility)) bad(403, "Confirm eligibility and the privacy notice before creating.");
+      } else await requireGroqTester(challengeId, model);
       if (betaEnabled(model)) {
-        if (data.consent !== BETA_CONSENT) bad(400, "Confirm the provider notice before generating. No attempt consumed.");
+        if (!isPublicRelease(model) && data.consent !== BETA_CONSENT) bad(400, "Confirm the provider notice before generating. No attempt consumed.");
         try {
           validateBetaPrompt(data.prompt);
         } catch (err) {
@@ -523,7 +563,7 @@ async function handle(request, env) {
       return json({ provider: "huggingface", attempt: safeAttempt(attempt2), ticket: await issueTicket(attempt2.id, hash, env.GUEST_SIGNING_SECRET), spaceOrigin: env.HF_SPACE_ORIGIN }, 201);
     }
     if (config.provider !== "groq") bad(503, "The pinned daily model is unavailable. No attempt consumed.");
-    if (!args.p_user || args.p_guest) bad(403, "Private staging test only.");
+    if (!isPublicRelease(model) && (!args.p_user || args.p_guest)) bad(403, "Private staging test only.");
     const limits = groqLimits(env);
     let prepared;
     try {
@@ -531,7 +571,18 @@ async function handle(request, env) {
     } catch {
       bad(400, "The prompt exceeds the configured free-tier token budget. No attempt consumed.");
     }
-    const { attempt, dispatch_before } = await db.rpc("reserve_groq_attempt", { ...reserve, p_prompt_bound: prepared.promptBound, p_request_limit: limits.dailyRequests, p_daily_token_limit: limits.dailyTokens, p_window_request_limit: limits.windowRequests, p_window_token_limit: limits.windowTokens });
+    let networkArgs = {};
+    if (isPublicRelease(model)) {
+      let prefix;
+      try {
+        prefix = networkPrefix(request.headers.get("CF-Connecting-IP"));
+      } catch {
+        bad(503, "Network eligibility unavailable.");
+      }
+      const digest3 = hex2(await crypto.subtle.sign("HMAC", await hmac(env), encoder.encode("release-network:" + challengeId + ":" + prefix)));
+      networkArgs = { p_network_digest: digest3 };
+    }
+    const { attempt, dispatch_before } = await db.rpc(isPublicRelease(model) ? "reserve_release_groq_attempt" : "reserve_groq_attempt", { ...reserve, ...networkArgs, p_prompt_bound: prepared.promptBound, p_request_limit: limits.dailyRequests, p_daily_token_limit: limits.dailyTokens, p_window_request_limit: limits.windowRequests, p_window_token_limit: limits.windowTokens });
     const result = await executeGroq({ env, config, prepared, dispatchBefore: dispatch_before });
     const finish = { p_attempt: attempt.id, p_success: false, p_duration: result.duration ?? 0 };
     let usage;
@@ -577,15 +628,21 @@ async function handle(request, env) {
     const data = await body(request), guest = await guestIdentity(request, db, env);
     if (!guest) bad(401, "Original guest token required.");
     const challenge = uuid2(data.challengeId), model = await dailyModel(db, challenge);
-    if (model?.model_configs?.provider === "groq") bad(403, "Guest claims are unavailable for private tests.");
+    if (model?.model_configs?.provider === "groq" && !isPublicRelease(model)) bad(403, "Guest claims are unavailable for private tests.");
     return json(await db.rpc("claim_guest", { p_user: user, p_guest: guest.id, p_challenge: challenge }));
   }
   if (method === "POST" && path === "/draft") {
     await limit(request, env, "write");
     const data = await body(request), args = await identity();
     if (typeof data.title !== "string" || typeof data.description !== "string" || !Array.isArray(data.tags) || data.tags.length > 5 || data.tags.some((t) => typeof t !== "string" || t.length > 100)) bad(400, "Invalid metadata.");
-    const challenge = uuid2(data.challengeId);
-    await enforcePrivateTest(challenge);
+    const challenge = uuid2(data.challengeId), model = await enforcePrivateTest(challenge);
+    if (isPublicRelease(model)) {
+      try {
+        validateBetaPrompt("Create a game " + data.title + " " + data.description + " " + data.tags.join(" "));
+      } catch (err) {
+        bad(400, "Use game descriptions only, no personal details. " + err.message);
+      }
+    }
     return json(safeAttempt(await db.rpc("save_draft", { ...args, p_challenge: challenge, p_title: data.title, p_description: data.description, p_tags: data.tags })));
   }
   if (method === "POST" && path === "/project/save") {
@@ -594,7 +651,7 @@ async function handle(request, env) {
     if (!env.HTML_BUCKET) bad(503, "Durable HTML storage is not connected.");
     const data = await body(request), challenge = uuid2(data.challengeId);
     const model = await dailyModel(db, challenge);
-    if (!model || model.model_configs?.provider === "groq") bad(403, "Private test results cannot be submitted or published.");
+    if (!model || model.model_configs?.provider === "groq" && !isPublicRelease(model)) bad(403, "Private test results cannot be submitted or published.");
     const [a] = await db.rows("attempts", { select: "id,result_storage_key,result_hash,result_size_bytes", user_id: "eq." + user, challenge_id: "eq." + challenge, status: "eq.completed", limit: "1" });
     if (!a) bad(409, "No completed result.");
     const obj = await env.HTML_BUCKET.get(a.result_storage_key);
@@ -609,7 +666,7 @@ async function handle(request, env) {
     const projectId = uuid2(data.projectId), [project] = await db.rows("projects", { select: "challenge_id", id: "eq." + projectId, user_id: "eq." + user, limit: "1" });
     if (!project) bad(404, "Project unavailable.");
     const model = await dailyModel(db, project.challenge_id);
-    if (!model || model.model_configs?.provider === "groq") bad(403, "Private test results cannot be published.");
+    if (!model || model.model_configs?.provider === "groq" && !isPublicRelease(model)) bad(403, "Private test results cannot be published.");
     return json(safeProject(await db.rpc("publish_project", { p_user: user, p_project: projectId })));
   }
   if (method === "GET" && path === "/projects") {
@@ -618,8 +675,13 @@ async function handle(request, env) {
     return json((await db.rpc("explore_projects", { p_user: user, p_sort: sort, p_tag: url.searchParams.get("tag"), p_challenge: challenge ? uuid2(challenge) : null, p_limit: int(url.searchParams.get("limit"), 20, 50), p_offset: int(url.searchParams.get("offset"), 0, 1e4) })).map(safePublicCard));
   }
   if (method === "GET" && path === "/project") {
-    const slug = url.searchParams.get("id");
+    let slug = url.searchParams.get("id");
     if (!slug || !/^[-a-f0-9]{32,36}$/i.test(slug)) bad(400, "Invalid project identifier.");
+    if (UUID.test(slug)) {
+      const [p] = await db.rows("projects", { select: "slug", id: "eq." + slug, visibility: "eq.public", moderation_status: "eq.approved", limit: "1" });
+      if (!p) bad(404, "Project not found.");
+      slug = p.slug;
+    }
     const card = await db.rpc("get_public_project", { p_slug: slug, p_user: user });
     if (!card) bad(404, "Project not found.");
     return json({ ...safePublicCard(card), content_url: env.CONTENT_ORIGIN ? env.CONTENT_ORIGIN + "/html/" + card.slug : null });
@@ -705,6 +767,13 @@ async function handle(request, env) {
     const data = await body(request);
     return json({ deleted: await db.rpc("delete_project", { p_user: user, p_project: uuid2(data.projectId) }) });
   }
+  if (method === "POST" && path === "/release/removal-request") {
+    requireUser();
+    await limit(request, env, "write");
+    const data = await body(request);
+    if (data.confirm !== true || Object.keys(data).length !== 1) bad(400, "Confirm your removal request.");
+    return json(await db.rpc("request_release_removal", { p_user: user }));
+  }
   if (method === "POST" && path === "/account/delete") {
     bad(503, "Account deletion workflow is not connected yet.");
   }
@@ -716,6 +785,7 @@ async function runMaintenance(env, { reconcile = false, now = /* @__PURE__ */ ne
   if (env.MAINTENANCE_ENABLED !== "true" || !env.HTML_BUCKET) return { enabled: false };
   const db = service(env);
   await db.rpc("maintenance");
+  if (env.GROQ_PUBLIC_BETA_ENABLED === "true") await db.rpc("purge_expired_release_networks");
   if (reconcile) await db.rpc("reconcile_likes");
   const cutoff = new Date(now.getTime() - 30 * 60 * 1e3).toISOString();
   const queued = await db.rows("storage_deletions", { select: "storage_key,queued_at", queued_at: "lte." + cutoff, order: "queued_at.asc", limit: "25" });

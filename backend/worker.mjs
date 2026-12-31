@@ -1,9 +1,11 @@
+import {RELEASE_CONSENT,RELEASE_TITLE,eligibleBand} from '../src/release-consent.js';
+import {networkPrefix} from './network-guard.mjs';
 import {screenBetaOutput} from './beta-output.mjs';
 import {STAGING_TEST_PROMPT,STAGING_TEST_CHALLENGE,BETA_CONSENT,BETA_CHALLENGE,validateBetaPrompt} from '../src/staging-test.js';
 import {normalizeUsername} from '../src/username.js';
 import {withHtmlStorage} from './html-storage.mjs';
 import { enabled as hfReady, issueTicket, readTicket, authorizedProvider, verifyHtml, PREVIEW_CSP, dailyCap } from './inference.mjs';
-import {groqReady,groqTestWindow,friendsTestWindow,groqLimits,eligibleGroqConfig,groqPrompt,executeGroq} from './groq.mjs';
+import {groqReady,groqTestWindow,friendsTestWindow,releaseTestWindow,groqLimits,eligibleGroqConfig,groqPrompt,executeGroq} from './groq.mjs';
 const generationReady=env=>hfReady(env)||groqReady(env);
 const pinnedHfReady=(env,c)=>hfReady(env)&&c?.provider==='huggingface'&&c.model_name===env.HF_MODEL_NAME&&c.model_revision===env.HF_MODEL_REVISION&&/^[a-f0-9]{40}$/.test(c.model_revision||'')&&c.system_prompt_version==='html-v1'&&c.max_output_tokens>=1&&c.max_output_tokens<=4000&&c.max_html_bytes>=1&&c.max_html_bytes<=32768&&c.max_generation_seconds>=1&&c.max_generation_seconds<=80;
 const pinnedReady=(env,c)=>c?.provider==='groq'?groqReady(env)&&c.model_name==='openai/gpt-oss-120b'&&eligibleGroqConfig(c):pinnedHfReady(env,c);
@@ -186,15 +188,17 @@ async function handle(request,env) {
     const [eligibility]=await db.rows('friends_beta_eligibility',{select:'enabled,expires_at',user_id:'eq.'+user,challenge_id:'eq.'+challengeId,limit:'1'});
     return eligibility?.enabled===true&&Date.parse(eligibility.expires_at)>Date.now();
   };
-  const allowedTester=async (challengeId,model)=>model?.title===friendTitle?friendAuthorized(challengeId,model):stagingTester(challengeId);
-  const betaEnabled=model=>env.GROQ_PRIVATE_BETA_ENABLED==='true'&&model?.title===BETA_CHALLENGE.title||env.GROQ_FRIENDS_BETA_ENABLED==='true'&&model?.title===friendTitle;
+  const isPublicRelease=model=>model?.title===RELEASE_TITLE;
+  const publicReady=(challengeId,model)=>isPublicRelease(model)&&releaseTestWindow(env)&&challengeId===env.PUBLIC_BETA_CHALLENGE_ID&&request.cf?.country==='US';
+  const allowedTester=async (challengeId,model)=>isPublicRelease(model)?publicReady(challengeId,model):model?.title===friendTitle?friendAuthorized(challengeId,model):stagingTester(challengeId);
+  const betaEnabled=model=>isPublicRelease(model)&&env.GROQ_PUBLIC_BETA_ENABLED==='true'||env.GROQ_PRIVATE_BETA_ENABLED==='true'&&model?.title===BETA_CHALLENGE.title||env.GROQ_FRIENDS_BETA_ENABLED==='true'&&model?.title===friendTitle;
   const requireGroqTester=async (challengeId,model)=>{
     if(!await allowedTester(challengeId,model))bad(403,'This private staging test is not available to this account.');
   };
   const enforcePrivateTest=async challengeId=>{
     const model=await dailyModel(db,challengeId);
     if(!model?.model_configs?.provider)bad(404,'Challenge unavailable.');
-    if(model.model_configs.provider==='groq')await requireGroqTester(challengeId,model);
+    if(model.model_configs.provider==='groq'&&!isPublicRelease(model))await requireGroqTester(challengeId,model);
     return model;
   };
   const identity=async()=>{
@@ -220,8 +224,8 @@ async function handle(request,env) {
     const [c]=await db.rpc('current_challenge');
     if(!c)return json(null);
     const daily=await dailyModel(db,c.id),config=daily?.model_configs;
-    if(config?.provider==='groq'&&!await allowedTester(c.id,daily))return json(null);
-    return json({id:c.id,number:c.challenge_number,title:c.title,description:c.description,startsAt:c.starts_at,endsAt:c.ends_at,votingEndsAt:c.voting_ends_at,promptLimit:c.prompt_limit,provider:config?.provider??null,model:config?.model_name??null,generationEnabled:Boolean(pinnedReady(env,config)&&!(daily?.title===BETA_CHALLENGE.title&&!betaEnabled(daily))),...(config?.provider==='groq'&&betaEnabled(daily)?{privateBeta:true}:{} )});
+    if(config?.provider==='groq'&&!isPublicRelease(daily)&&!await allowedTester(c.id,daily))return json(null);
+    return json({id:c.id,number:c.challenge_number,title:c.title,description:c.description,startsAt:c.starts_at,endsAt:c.ends_at,votingEndsAt:c.voting_ends_at,promptLimit:c.prompt_limit,provider:config?.provider??null,model:config?.model_name??null,generationEnabled:Boolean(pinnedReady(env,config)&&(!isPublicRelease(daily)||publicReady(c.id,daily))&&!(daily?.title===BETA_CHALLENGE.title&&!betaEnabled(daily))),...(isPublicRelease(daily)?{publicRelease:true,privateBeta:true}:config?.provider==='groq'&&betaEnabled(daily)?{privateBeta:true}:{} )});
   }
   if(method==='GET'&&path==='/session') {
     if(!user)return json(null);
@@ -230,6 +234,11 @@ async function handle(request,env) {
   }
   if(method==='POST'&&path==='/guest') {
     if(user)bad(409,'Already signed in.');
+    if(releaseTestWindow(env)){
+      if(request.cf?.country!=='US')bad(403,'This creation pilot is limited to the United States.');
+      const data=await body(request);
+      if(data.consent!==RELEASE_CONSENT||!eligibleBand(data.eligibility))bad(403,'Confirm eligibility and privacy before creating.');
+    }else if(env.WORKER_MODE==='api'&&!hfReady(env))bad(503,'Guest creation is paused.');
     await limit(request,env,'guest');return json(await issueGuest(db,env),201);
   }
   if(method==='GET'&&path==='/attempt') {
@@ -247,9 +256,12 @@ async function handle(request,env) {
     if(!pinnedReady(env,config))bad(503,'The pinned daily model is not configured. No attempt consumed.');
     if(config.provider==='groq'){
       if([BETA_CHALLENGE.title,friendTitle].includes(model.title)&&!betaEnabled(model))bad(503,'Private creative beta is disabled.');
-      await requireGroqTester(challengeId,model);
+      if(isPublicRelease(model)){
+        if(!publicReady(challengeId,model))bad(503,'Public creation is paused.');
+        if(data.consent!==RELEASE_CONSENT||!eligibleBand(data.eligibility))bad(403,'Confirm eligibility and the privacy notice before creating.');
+      }else await requireGroqTester(challengeId,model);
       if(betaEnabled(model)){
-        if(data.consent!==BETA_CONSENT)bad(400,'Confirm the provider notice before generating. No attempt consumed.');
+        if(!isPublicRelease(model)&&data.consent!==BETA_CONSENT)bad(400,'Confirm the provider notice before generating. No attempt consumed.');
         try{validateBetaPrompt(data.prompt)}catch(err){bad(400,err.message+' No attempt consumed.');}
       }else if(data.prompt!==STAGING_TEST_PROMPT)bad(400,'Only the provided sample prompt is permitted in this staging test. No attempt consumed.');
     }
@@ -261,10 +273,16 @@ async function handle(request,env) {
       return json({provider:'huggingface',attempt:safeAttempt(attempt),ticket:await issueTicket(attempt.id,hash,env.GUEST_SIGNING_SECRET),spaceOrigin:env.HF_SPACE_ORIGIN},201);
     }
     if(config.provider!=='groq')bad(503,'The pinned daily model is unavailable. No attempt consumed.');
-    if(!args.p_user||args.p_guest)bad(403,'Private staging test only.');
+    if(!isPublicRelease(model)&&(!args.p_user||args.p_guest))bad(403,'Private staging test only.');
     const limits=groqLimits(env);
     let prepared;try{prepared=groqPrompt(betaEnabled(model)?BETA_CHALLENGE:STAGING_TEST_CHALLENGE,betaEnabled(model)?validateBetaPrompt(data.prompt):STAGING_TEST_PROMPT,config,limits)}catch{bad(400,'The prompt exceeds the configured free-tier token budget. No attempt consumed.');}
-    const {attempt,dispatch_before}=await db.rpc('reserve_groq_attempt',{...reserve,p_prompt_bound:prepared.promptBound,p_request_limit:limits.dailyRequests,p_daily_token_limit:limits.dailyTokens,p_window_request_limit:limits.windowRequests,p_window_token_limit:limits.windowTokens});
+    let networkArgs={};
+    if(isPublicRelease(model)){
+      let prefix;try{prefix=networkPrefix(request.headers.get('CF-Connecting-IP'))}catch{bad(503,'Network eligibility unavailable.');}
+      const digest=hex(await crypto.subtle.sign('HMAC',await hmac(env),encoder.encode('release-network:'+challengeId+':'+prefix)));
+      networkArgs={p_network_digest:digest};
+    }
+    const {attempt,dispatch_before}=await db.rpc(isPublicRelease(model)?'reserve_release_groq_attempt':'reserve_groq_attempt',{...reserve,...networkArgs,p_prompt_bound:prepared.promptBound,p_request_limit:limits.dailyRequests,p_daily_token_limit:limits.dailyTokens,p_window_request_limit:limits.windowRequests,p_window_token_limit:limits.windowTokens});
     // The database starts this attempt atomically with the budget reservation.
     // One external request only; no retries or cross-provider fallback.
     const result=await executeGroq({env,config,prepared,dispatchBefore:dispatch_before});
@@ -305,14 +323,15 @@ async function handle(request,env) {
     const data=await body(request), guest=await guestIdentity(request,db,env);
     if(!guest)bad(401,'Original guest token required.');
     const challenge=uuid(data.challengeId),model=await dailyModel(db,challenge);
-    if(model?.model_configs?.provider==='groq')bad(403,'Guest claims are unavailable for private tests.');
+    if(model?.model_configs?.provider==='groq'&&!isPublicRelease(model))bad(403,'Guest claims are unavailable for private tests.');
     return json(await db.rpc('claim_guest',{p_user:user,p_guest:guest.id,p_challenge:challenge}));
   }
   if(method==='POST'&&path==='/draft') {
     await limit(request,env,'write');
     const data=await body(request),args=await identity();
     if(typeof data.title!=='string'||typeof data.description!=='string'||!Array.isArray(data.tags)||data.tags.length>5||data.tags.some(t=>typeof t!=='string'||t.length>100))bad(400,'Invalid metadata.');
-    const challenge=uuid(data.challengeId);await enforcePrivateTest(challenge);
+    const challenge=uuid(data.challengeId),model=await enforcePrivateTest(challenge);
+    if(isPublicRelease(model)){try{validateBetaPrompt('Create a game '+data.title+' '+data.description+' '+data.tags.join(' '));}catch(err){bad(400,'Use game descriptions only, no personal details. '+err.message);}}
     return json(safeAttempt(await db.rpc('save_draft',{...args,p_challenge:challenge,p_title:data.title,p_description:data.description,p_tags:data.tags})));
   }
   if(method==='POST'&&path==='/project/save') {
@@ -320,7 +339,7 @@ async function handle(request,env) {
     if(!env.HTML_BUCKET)bad(503,'Durable HTML storage is not connected.');
     const data=await body(request),challenge=uuid(data.challengeId);
     const model=await dailyModel(db,challenge);
-    if(!model||model.model_configs?.provider==='groq')bad(403,'Private test results cannot be submitted or published.');
+    if(!model||model.model_configs?.provider==='groq'&&!isPublicRelease(model))bad(403,'Private test results cannot be submitted or published.');
     const [a]=await db.rows('attempts',{select:'id,result_storage_key,result_hash,result_size_bytes',user_id:'eq.'+user,challenge_id:'eq.'+challenge,status:'eq.completed',limit:'1'});
     if(!a)bad(409,'No completed result.');
     const obj=await env.HTML_BUCKET.get(a.result_storage_key);
@@ -335,7 +354,7 @@ async function handle(request,env) {
     const projectId=uuid(data.projectId),[project]=await db.rows('projects',{select:'challenge_id',id:'eq.'+projectId,user_id:'eq.'+user,limit:'1'});
     if(!project)bad(404,'Project unavailable.');
     const model=await dailyModel(db,project.challenge_id);
-    if(!model||model.model_configs?.provider==='groq')bad(403,'Private test results cannot be published.');
+    if(!model||model.model_configs?.provider==='groq'&&!isPublicRelease(model))bad(403,'Private test results cannot be published.');
     return json(safeProject(await db.rpc('publish_project',{p_user:user,p_project:projectId})));
   }
   if(method==='GET'&&path==='/projects') {
@@ -344,8 +363,9 @@ async function handle(request,env) {
     return json((await db.rpc('explore_projects',{p_user:user,p_sort:sort,p_tag:url.searchParams.get('tag'),p_challenge:challenge?uuid(challenge):null,p_limit:int(url.searchParams.get('limit'),20,50),p_offset:int(url.searchParams.get('offset'),0,10000)})).map(safePublicCard));
   }
   if(method==='GET'&&path==='/project') {
-    const slug=url.searchParams.get('id');
+    let slug=url.searchParams.get('id');
     if(!slug||!/^[-a-f0-9]{32,36}$/i.test(slug))bad(400,'Invalid project identifier.');
+    if(UUID.test(slug)){const [p]=await db.rows('projects',{select:'slug',id:'eq.'+slug,visibility:'eq.public',moderation_status:'eq.approved',limit:'1'});if(!p)bad(404,'Project not found.');slug=p.slug;}
     const card=await db.rpc('get_public_project',{p_slug:slug,p_user:user});
     if(!card)bad(404,'Project not found.');return json({...safePublicCard(card),content_url:env.CONTENT_ORIGIN?env.CONTENT_ORIGIN+'/html/'+card.slug:null});
   }
@@ -415,6 +435,11 @@ async function handle(request,env) {
     requireUser();await limit(request,env,'write');const data=await body(request);
     return json({deleted:await db.rpc('delete_project',{p_user:user,p_project:uuid(data.projectId)})});
   }
+  if(method==='POST'&&path==='/release/removal-request'){
+    requireUser();await limit(request,env,'write');const data=await body(request);
+    if(data.confirm!==true||Object.keys(data).length!==1)bad(400,'Confirm your removal request.');
+    return json(await db.rpc('request_release_removal',{p_user:user}));
+  }
   if(method==='POST'&&path==='/account/delete') {
     // Requires recent re-authentication and snapshot-safe account deletion workflow in a later phase.
     bad(503,'Account deletion workflow is not connected yet.');
@@ -429,6 +454,7 @@ export async function runMaintenance(env,{reconcile=false,now=new Date()}={}){
   if(env.MAINTENANCE_ENABLED!=='true'||!env.HTML_BUCKET)return {enabled:false};
   const db=service(env);
   await db.rpc('maintenance');
+  if(env.GROQ_PUBLIC_BETA_ENABLED==='true')await db.rpc('purge_expired_release_networks');
   if(reconcile)await db.rpc('reconcile_likes');
   const cutoff=new Date(now.getTime()-30*60*1000).toISOString();
   const queued=await db.rows('storage_deletions',{select:'storage_key,queued_at',queued_at:'lte.'+cutoff,order:'queued_at.asc',limit:'25'});

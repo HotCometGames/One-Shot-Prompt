@@ -33,12 +33,12 @@ try{
   await user1.locator('iframe.preview').waitFor();
   assert.equal(await user1.locator('iframe.preview').getAttribute('sandbox'),'allow-scripts');
   const game=user1.frameLocator('iframe.preview');await game.getByRole('button',{name:'Card 1'}).click();await game.getByRole('button',{name:'Card 3'}).click();assert.equal(await game.locator('#score').innerText(),'1');
-  await user1.getByRole('button',{name:'Like Memory Garden',exact:true}).click();await user1.getByRole('button',{name:'Continue with Google'}).click();
+  await user1.getByRole('button',{name:'Like Memory Garden',exact:true}).click();await user1.locator('#release-eligibility').selectOption('adult');await user1.getByRole('button',{name:'Continue to Google'}).click();await user1.getByRole('button',{name:'Continue with Google'}).click();
   await user1.getByRole('button',{name:'@player_one'}).waitFor();
   await user1.getByRole('button',{name:'Like Memory Garden',exact:true}).click();await user1.getByRole('button',{name:'Unlike Memory Garden',exact:true}).waitFor();
   assert.equal(voters.size,1);
   const user2=await setup('player_two',1280);
-  await user2.getByRole('button',{name:'Like Memory Garden',exact:true}).first().click();await user2.getByRole('button',{name:'Continue with Google'}).click();await user2.getByRole('button',{name:'@player_two'}).waitFor();
+  await user2.getByRole('button',{name:'Like Memory Garden',exact:true}).first().click();await user2.locator('#release-eligibility').selectOption('adult');await user2.getByRole('button',{name:'Continue to Google'}).click();await user2.getByRole('button',{name:'Continue with Google'}).click();await user2.getByRole('button',{name:'@player_two'}).waitFor();
   await user2.getByRole('button',{name:'Like Memory Garden',exact:true}).first().click();await user2.getByRole('button',{name:'Unlike Memory Garden',exact:true}).first().waitFor();assert.equal(voters.size,2);
   await user1.reload();await user1.getByRole('button',{name:'Unlike Memory Garden',exact:true}).waitFor();assert.match(await user1.getByRole('button',{name:'Unlike Memory Garden',exact:true}).innerText(),/2/);
   await user1.getByRole('button',{name:'Unlike Memory Garden',exact:true}).click();await user1.getByRole('button',{name:'Like Memory Garden',exact:true}).waitFor();assert.equal(voters.size,1);

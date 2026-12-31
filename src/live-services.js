@@ -44,7 +44,7 @@ export async function runInference({spaceOrigin,ticket,prompt,fetcher=fetch}){
 }
 const CSP="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; object-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'";
 export const isolatedPreview=html=>'<meta http-equiv="Content-Security-Policy" content="'+CSP+'"><meta name="referrer" content="no-referrer">'+html;
-export function createLiveService({apiUrl,contentOrigin,auth,friendsBeta=false,storage=globalThis.localStorage,fetcher=fetch,inference=runInference}){
+export function createLiveService({apiUrl,contentOrigin,auth,friendsBeta=false,releaseMode=false,storage=globalThis.localStorage,fetcher=fetch,inference=runInference}){
   const origin=httpsOrigin(apiUrl), content=contentOrigin?httpsOrigin(contentOrigin):null;
   if(content===origin)throw Error('Content and application API origins must be separate.');
   let guest=null;
@@ -59,23 +59,24 @@ export function createLiveService({apiUrl,contentOrigin,auth,friendsBeta=false,s
     if(!r.ok){const error=new Error(body?.error||'Game service unavailable.');error.status=r.status;throw error;}
     return body;
   }
-  async function ensureIdentity(){
+  async function ensureIdentity(consent,eligibility){
     if(await auth.accessToken()||guestToken())return;
-    remember(await call('/guest',{method:'POST',data:{},token:false,guestAuth:false}));
+    remember(await call('/guest',{method:'POST',data:releaseMode?{consent,eligibility}:{},token:false,guestAuth:false}));
   }
   const query=(path,params)=>path+'?'+new URLSearchParams(Object.entries(params).filter(([,v])=>v!=null));
   const starterCards=async()=> (await call('/beta/starters',{guestAuth:false})).filter(p=>starterId(p.id)).map(p=>({id:p.id,slug:p.id,starter:true,title:p.title,description:p.description,author:author('OneShotPrompt'),tags:['starter','reviewed'],kind:p.id==='starter-memory'?'sort':p.id==='starter-maze'?'gravity':'stars',likes:clamp(p.likes),liked:!!p.liked,plays:0,trend:clamp(p.likes),age:0}));
   return {
     mode:'live',
     async updateUsername(value){if(!await auth.accessToken())throw Error('Sign in to edit your username.');return call('/profile/username',{method:'POST',data:{username:normalizeUsername(value)},guestAuth:false});},
+    async requestRemoval(){if(!await auth.accessToken())throw Error('Sign in first.');return call('/release/removal-request',{method:'POST',data:{confirm:true},guestAuth:false});},
     async readiness(){return call('/health',{token:false,guestAuth:false});},
     async getChallenge(){const c=await call('/challenge',{guestAuth:false});return c?{...c,deadline:c.endsAt,date:datePart(c.startsAt)}:null;},
     async getSession(){if(!await auth.accessToken())return null;const s=await call('/session');return s?{id:s.id,...author(s.username)}:null;},
     async getAttempt(id){if(!id||!await auth.accessToken()&&!guestToken())return null;return mapAttempt(await call(query('/attempt',{challengeId:id})));},
     async recoverAttempt(id){return this.getAttempt(id);},
-    async generate({challengeId,prompt,consent}){
-      await ensureIdentity();
-      const generation=await call('/generate',{method:'POST',data:{challengeId,prompt,...(consent?{consent}:{})}});
+    async generate({challengeId,prompt,consent,eligibility}){
+      await ensureIdentity(consent,eligibility);
+      const generation=await call('/generate',{method:'POST',data:{challengeId,prompt,...(consent?{consent}:{}),...(eligibility?{eligibility}:{})}});
       let problem;
       if(generation.provider==='huggingface'){try{await inference({ticket:generation.ticket,spaceOrigin:generation.spaceOrigin,prompt,fetcher})}catch(err){problem=err;}}
       else if(generation.provider!=='groq')throw Error('Unknown generation provider. No fallback was attempted.');
@@ -101,19 +102,20 @@ export function createLiveService({apiUrl,contentOrigin,auth,friendsBeta=false,s
     async moderationPreview(projectId){const out=await call(query('/moderation/preview',{projectId}));return {review:out.review,preview:isolatedPreview(out.html)};},
     async moderationDecision(projectId,status,review){return call('/moderation/decision',{method:'POST',data:{projectId,status,review}});},
     async publishSaved(projectId){return call('/project/publish',{method:'POST',data:{projectId}});},
-    async report(id,reason){if(friendsBeta&&starterId(id))return call('/beta/report',{method:'POST',data:{id,reason}});return call('/report',{method:'POST',data:{projectId:id,reason}});},
-    async listProjects({sort='trending',tag=null,challengeId=null}={}){if(friendsBeta)return starterCards();return (await call(query('/projects',{sort,tag,challengeId,limit:50}))).map(mapProject);},
+    async report(id,reason){if((friendsBeta||releaseMode)&&starterId(id))return call('/beta/report',{method:'POST',data:{id,reason}});return call('/report',{method:'POST',data:{projectId:id,reason}});},
+    async listProjects({sort='trending',tag=null,challengeId=null}={}){if(friendsBeta)return starterCards();const projects=(await call(query('/projects',{sort,tag,challengeId,limit:50}))).map(mapProject);if(releaseMode&&!challengeId)return [...projects,...await starterCards()];return projects;},
     async getProject(id){
-      if(friendsBeta)return (await starterCards()).find(p=>p.id===id)||null;
+      if(friendsBeta||(releaseMode&&starterId(id)))return (await starterCards()).find(p=>p.id===id)||null;
       try{return mapProject(await call(query('/project',{id})));}catch(err){if(err.status===404)return null;throw err;}
     },
     async toggleLike(id){
       if(!await auth.accessToken())throw Error('Sign in to vote.');
-      const project=await this.getProject(id);if(friendsBeta&&project?.starter)return (await call('/beta/vote',{method:'POST',data:{id,liked:!project.liked}})).liked;if(!project||!UUID.test(project.id))throw Error('Project unavailable.');
+      const project=await this.getProject(id);if((friendsBeta||releaseMode)&&project?.starter)return (await call('/beta/vote',{method:'POST',data:{id,liked:!project.liked}})).liked;if(!project||!UUID.test(project.id))throw Error('Project unavailable.');
       return (await call('/vote',{method:'POST',data:{projectId:project.id,liked:!project.liked}})).liked;
     },
     async recordPlay(id){
-      if(friendsBeta&&starterId(id))return;
+      if((friendsBeta||releaseMode)&&starterId(id))return;
+      if(releaseMode&&!await auth.accessToken())return;
       const project=await this.getProject(id);if(!project)return;
       try{await ensureIdentity();await call('/play',{method:'POST',data:{projectId:project.id}});}catch{/* play count cannot block the game */}
     },
