@@ -68,6 +68,7 @@ export function createLiveService({apiUrl,contentOrigin,auth,friendsBeta=false,r
   return {
     mode:'live',
     async updateUsername(value){if(!await auth.accessToken())throw Error('Sign in to edit your username.');return call('/profile/username',{method:'POST',data:{username:normalizeUsername(value)},guestAuth:false});},
+    async deleteAccount(){if(!await auth.accessToken())throw Error('Sign in first.');const result=await call('/account/delete',{method:'POST',data:{confirm:true},guestAuth:false});if(result?.deleted){remember(null);try{storage.removeItem('one-shot-prompt:last-release')}catch{}}return result;},
     async requestRemoval(){if(!await auth.accessToken())throw Error('Sign in first.');return call('/release/removal-request',{method:'POST',data:{confirm:true},guestAuth:false});},
     async readiness(){return call('/health',{token:false,guestAuth:false});},
     async getChallenge({skipRecovery=false}={}){
@@ -87,9 +88,9 @@ export function createLiveService({apiUrl,contentOrigin,auth,friendsBeta=false,r
     async getSession(){if(!await auth.accessToken())return null;const s=await call('/session');return s?{id:s.id,...author(s.username)}:null;},
     async getAttempt(id){if(!id||!await auth.accessToken()&&!guestToken())return null;return mapAttempt(await call(query('/attempt',{challengeId:id})));},
     async recoverAttempt(id){return this.getAttempt(id);},
-    async generate({challengeId,prompt,consent,eligibility}){
+    async generate({challengeId,prompt,consent,eligibility,retry=false}){
       await ensureIdentity(consent,eligibility);
-      const generation=await call('/generate',{method:'POST',data:{challengeId,prompt,...(consent?{consent}:{}),...(eligibility?{eligibility}:{})}});
+      const generation=await call('/generate',{method:'POST',data:{challengeId,prompt,...(retry?{retry:true}:{}),...(consent?{consent}:{}),...(eligibility?{eligibility}:{})}});
       let problem;
       if(generation.provider==='huggingface'){try{await inference({ticket:generation.ticket,spaceOrigin:generation.spaceOrigin,prompt,fetcher})}catch(err){problem=err;}}
       else if(generation.provider!=='groq')throw Error('Unknown generation provider. No fallback was attempted.');

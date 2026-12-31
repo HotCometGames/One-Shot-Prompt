@@ -1,3 +1,4 @@
+import {deleteOwnAccount} from './account-delete.mjs';
 import {RELEASE_CONSENT,RELEASE_TITLE,eligibleBand} from '../src/release-consent.js';
 import {networkPrefix} from './network-guard.mjs';
 import {screenBetaOutput} from './beta-output.mjs';
@@ -24,7 +25,7 @@ const int = (value, fallback, max) => value==null ? fallback : /^[0-9]+$/.test(S
 const json = (data,status=200,headers={}) => new Response(JSON.stringify(data),{status,headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff',...headers}});
 const safePublicCard=({user_id,avatar_url,...card})=>card;
 const safeProject = ({id,slug,challenge_id,title,description,visibility,moderation_status,published_at}) => ({id,slug,challengeId:challenge_id,title,description,visibility,moderationStatus:moderation_status,publishedAt:published_at});
-const safeAttempt = a => a ? {id:a.id,challengeId:a.challenge_id,status:a.status,claimed:a.claimed??!!a.user_id,title:a.title??a.draft_title,description:a.description??a.draft_description,tags:a.tags??a.draft_tags,publishedId:a.published_id??null} : null;
+const safeAttempt = a => a ? {id:a.id,challengeId:a.challenge_id,status:a.status,claimed:a.claimed??!!a.user_id,title:a.title??a.draft_title,description:a.description??a.draft_description,tags:a.tags??a.draft_tags,publishedId:a.published_id??null,failureReason:a.failure_reason??null,retryable:a.retryable===true} : null;
 
 function allowedOrigins(env) { return (env.ALLOWED_ORIGINS||'').split(',').map(x=>x.trim()).filter(Boolean); }
 function service(env) {
@@ -116,6 +117,9 @@ async function dailyModel(db,challengeId){
 }
 async function verifiedStorage(env,attemptId,html,max){
   let bytes;try{bytes=verifyHtml(html,max);}catch{bad(422,'Generation did not produce an eligible HTML result.');}
+  return storeVerifiedBytes(env,attemptId,bytes);
+}
+async function storeVerifiedBytes(env,attemptId,bytes){
   const key='attempts/'+attemptId+'.html',hash=await sha256(bytes);
   const written=await env.HTML_BUCKET.put(key,bytes,{onlyIf:{etagDoesNotMatch:'*'},httpMetadata:{contentType:'text/html; charset=utf-8'}});
   if(!written){
@@ -286,25 +290,39 @@ async function handle(request,env) {
       const digest=hex(await crypto.subtle.sign('HMAC',await hmac(env),encoder.encode('release-network:'+challengeId+':'+prefix)));
       networkArgs={p_network_digest:digest};
     }
-    const {attempt,dispatch_before}=await db.rpc(isPublicRelease(model)?'reserve_release_groq_attempt':'reserve_groq_attempt',{...reserve,...networkArgs,p_prompt_bound:prepared.promptBound,p_request_limit:limits.dailyRequests,p_daily_token_limit:limits.dailyTokens,p_window_request_limit:limits.windowRequests,p_window_token_limit:limits.windowTokens});
+    if(data.retry!==undefined&&typeof data.retry!=='boolean')bad(400,'Invalid retry request.');
+    if(data.retry===true&&!isDailyRelease(model))bad(400,'Retries are limited to the current daily challenge.');
+    const {attempt,dispatch_before,dispatch_id}=await db.rpc(data.retry===true?'reserve_release_groq_retry':isPublicRelease(model)?'reserve_release_groq_attempt':'reserve_groq_attempt',{...reserve,...networkArgs,p_prompt_bound:prepared.promptBound,p_request_limit:limits.dailyRequests,p_daily_token_limit:limits.dailyTokens,p_window_request_limit:limits.windowRequests,p_window_token_limit:limits.windowTokens});
     // The database starts this attempt atomically with the budget reservation.
-    // One external request only; no retries or cross-provider fallback.
+    // Exactly one provider request per separately budgeted dispatch.
     const result=await executeGroq({env,config,prepared,dispatchBefore:dispatch_before});
     const finish={p_attempt:attempt.id,p_success:false,p_duration:result.duration??0};
+    const ledgerId=dispatch_id??attempt.id;
+    const daily=isDailyRelease(model);
+    const finishAttempt=(reason=null)=>daily?db.rpc('finish_release_dispatch',{...finish,p_dispatch:ledgerId,p_failure_reason:reason}):db.rpc('finish_generation',finish);
     let usage;
     try{
-      usage=await db.rpc('finish_groq_usage',{p_attempt:attempt.id,p_outcome:result.outcome,...result.usage});
-    }catch(err){await db.rpc('finish_generation',finish).catch(()=>{});throw err;}
+      usage=await db.rpc('finish_groq_usage',{p_attempt:ledgerId,p_outcome:result.outcome,...result.usage});
+    }catch(err){if(!daily)await finishAttempt().catch(()=>{});throw err;}
     if(result.outcome!=='success'||usage?.state!=='success'){
-      await db.rpc('finish_generation',finish);
-      if(result.reason==='rate-limit')bad(429,'The pinned AI provider reached its rate limit. This attempt has ended.');
+      const reason=result.reason==='rate-limit'&&usage?.state==='failed'?'provider_rate_limited':result.reason==='incomplete'?'invalid_provider_response':result.outcome==='anomaly'?'invalid_provider_response':result.reason==='stale'?'provider_unavailable':'provider_ambiguous';
+      await finishAttempt(reason);
+      if(reason==='provider_rate_limited')bad(429,daily&&!dispatch_id?'Provider declined the request before returning a game. Try the same prompt once later.':'The pinned AI provider reached its rate limit. This attempt has ended.');
       bad(503,'The pinned provider did not complete a verified generation. This attempt has ended.');
     }
-    try{
-      if(result.duration>config.max_generation_seconds)bad(422,'Generation exceeded time limit.');
-      Object.assign(finish,await verifiedStorage(env,attempt.id,betaEnabled(model)?screenBetaOutput(result.html):result.html,config.max_html_bytes));
-    }catch(err){await db.rpc('finish_generation',finish);throw err;}
-    const completed=await db.rpc('finish_generation',finish);
+    if(result.duration>config.max_generation_seconds){await finishAttempt('generation_timeout');bad(422,'Generation exceeded time limit.');}
+    let html=result.html;
+    const screened=betaEnabled(model);
+    if(screened)try{html=screenBetaOutput(html);}catch(err){const reason=err.message==='Interactive game markup required.'?'invalid_output':'unsafe_output';await finishAttempt(reason);bad(422,reason==='invalid_output'?'The model did not return an interactive game.':'The generated content did not pass safety checks.');}
+    let validatedBytes;
+    try{validatedBytes=verifyHtml(html,config.max_html_bytes);}catch{
+      const canRetryFormat=daily&&screened;
+      await finishAttempt(canRetryFormat?'format_invalid':'invalid_output');
+      bad(422,canRetryFormat&&!dispatch_id?'The safety-screened result failed HTML formatting before storage. Try the same prompt once later.':'The model did not return eligible HTML.');
+    }
+    try{Object.assign(finish,await storeVerifiedBytes(env,attempt.id,validatedBytes));}
+    catch(err){await finishAttempt('storage_failure');throw err;}
+    const completed=await finishAttempt();
     if(completed.status!=='completed')bad(409,'Generation could not be confirmed.');
     return json({provider:'groq',attempt:safeAttempt(completed)},201);
   }
@@ -445,8 +463,8 @@ async function handle(request,env) {
     return json(await db.rpc('request_release_removal',{p_user:user}));
   }
   if(method==='POST'&&path==='/account/delete') {
-    // Requires recent re-authentication and snapshot-safe account deletion workflow in a later phase.
-    bad(503,'Account deletion workflow is not connected yet.');
+    requireUser();await limit(request,env,'write');const data=await body(request);
+    return json(await deleteOwnAccount({data,user,token:authorization?.slice(7),db,bad}));
   }
   bad(404,'Unknown endpoint.');
 }

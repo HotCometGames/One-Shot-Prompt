@@ -16,6 +16,6 @@ test('natural free-text descriptions accept varied language and reject material 
  assert.equal(validateBetaPrompt('a'.repeat(600)).length,600); assert.throws(()=>validateBetaPrompt('a'.repeat(601)));assert.match(BETA_CHALLENGE.description,/chosen genre/);
 });
 test('output screen rejects external capabilities and noninteractive output before storage',()=>{
- assert.doesNotThrow(()=>screenBetaOutput('<html><button>Start</button><script>let score=0;</script></html>'));
+ assert.doesNotThrow(()=>screenBetaOutput('<html><button>Start</button><script>let score=0;requestAnimationFrame(function(){score++});</script></html>')); assert.throws(()=>screenBetaOutput('<html><button>Start</button><script>new Function("return 1")()</script></html>'));
  for(const html of ['<html><p>static</p></html>','<html><button>Start</button><script>fetch("https://example.com")</script></html>','<html><form></form><script></script></html>','<html><button>Play</button><script>localStorage.setItem("a","b")</script></html>']) assert.throws(()=>screenBetaOutput(html));
 });

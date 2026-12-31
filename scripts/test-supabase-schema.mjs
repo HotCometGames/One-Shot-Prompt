@@ -26,6 +26,8 @@ try{
  console.log('PASS friends beta verified votes, cross-account state, reports, removal and grants');
  await db.exec(await readFile(join(root,'supabase/tests/guest_release.sql'),'utf8'));
  console.log('PASS release network replay prevention, guest claim, review and persisted voting');
+ await db.exec(await readFile(join(root,'supabase/tests/bounded_retry.sql'),'utf8'));
+ console.log('PASS bounded retry identity/network/unchanged prompt/cap, separate dispatch and immutable success');
  const seed=await readFile(join(root,'supabase/seeds/daily-release-first-ten.sql'),'utf8');
  await db.exec(seed);await db.exec(seed);
  const {rows}=await db.query(`select count(*)::int as days,min(starts_at)::text as start,max(ends_at)::text as finish from public.challenges where release_day is not null`);
