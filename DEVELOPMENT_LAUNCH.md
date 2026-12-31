@@ -336,3 +336,47 @@ widths. They prove preview mechanics, not real Groq quality. Real comparative
 tests still require explicit authorization, one attempt per separately
 scheduled challenge, and the adult administrator's approval. Disable the
 expanded-beta and generation flags/remove allowlist when done.
+
+### Shareable friends beta (staging only)
+
+`https://one-shot-prompt-staging.pages.dev/?friends-beta=1#explore` is the
+shareable entry. Anonymous visitors can play three original, reviewed static
+starter games without an account, Groq inference, or a database play receipt.
+The UI labels these as starters, not generated competition entries. Optional
+Google sign-in stores the account email in authentication only; the chosen
+non-identifying username is used publicly on approved entries. Starter likes
+are persisted as one row per verified account/game, and the starter board
+ranks genuine aggregate likes. Reports use four fixed categories, not
+free-text personal information; the operator reviews reports and can disable
+a starter by setting its enabled column false. No prior private output or
+attempt is published; generated results stay private. For profile privacy,
+direct browser reads of profiles are now own id/username only; approved
+project cards use username, not internal user IDs or avatars. Rollback of
+those read restrictions if a genuine regression occurs is limited to
+restoring the old profiles_read policy, SELECT grant, and projects user_id
+column grant; do not drop votes or historical data.
+
+The operator can approve individual friends after their Google sign-in and
+username setup. They provide only their chosen username to the parent admin;
+the admin resolves the exact authenticated account UUID from profiles.
+No public self-enrollment or shared code. The admin verifies permission and
+privacy/consent requirements (including for minor users per
+[Groq Services Agreement](https://console.groq.com/docs/legal/services-agreement)
+sections 3.1, 6.2, 6.3 and the [AUP](https://console.groq.com/docs/legal/ai-policy)
+and [data handling](https://console.groq.com/docs/your-data)), then adds that
+UUID for exactly one scheduled challenge to friends_beta_eligibility with
+enabled=true and expiry at/before the challenge end. This record is
+service-role/administrator only. The challenge title must be exactly
+`Friends creative beta v1`, same harmless prompt vocabulary, explicit
+Groq consent, quotas, sandbox, output screen and private draft rules as the
+earlier restricted beta. Set `FRIENDS_BETA_CHALLENGE_ID` and
+`FRIENDS_BETA_EXPIRES_AT` (canonical UTC seconds, <=60min) on the API Worker,
+then only after verified enrollment and approval enable
+`GROQ_FRIENDS_BETA_ENABLED`, `GROQ_ENABLED`,
+`GROQ_FREE_PLAN_CONFIRMED`, and `GENERATION_ENABLED`. Keep the separate
+private-tester flag off; scope one slot per eligible account and shared
+existing 10/4 request, 40000/6500 token caps. Disable all flags at expiry;
+never reset attempts or budget ledger. An eligibility record alone is not
+authorization to enable service. No unrestricted public generation or
+publication; any public generated project requires separate reviewed workflow
+and approval rather than reusing private-test data.

@@ -169,3 +169,27 @@ test('creative beta requires separate flag, explicit consent and approved vocabu
     assert.equal(reserves,1);assert.equal(calls,1);
   }finally{globalThis.fetch=original;}
 });
+test('friends generation is separately gated by exact challenge and operator enrollment',async()=>{
+ const original=globalThis.fetch;let enrolled=false,calls=0;
+ const configEnv={...env,INFERENCE_CALLBACK_SECRET:undefined,GROQ_PRIVATE_BETA_ENABLED:'false',GROQ_TESTER_USER_ID:undefined,GROQ_FRIENDS_BETA_ENABLED:'true',FRIENDS_BETA_CHALLENGE_ID:cid,FRIENDS_BETA_EXPIRES_AT:new Date(Date.now()+1800000).toISOString().replace(/\.\d{3}Z$/,'Z')};
+ const req=(token,method='GET')=>new Request('https://api.example/'+(method==='POST'?'generate':'challenge'),{method,headers:{Origin:'https://game.example','CF-Connecting-IP':'192.0.2.1',...(token?{Authorization:'Bearer '+token}:{}),...(method==='POST'?{'Content-Type':'application/json'}:{})},...(method==='POST'?{body:JSON.stringify({challengeId:cid,prompt:'Create a simple maze puzzle with a star and restart.',consent:'game-prompt-v1'})}:{})});
+ globalThis.fetch=async(url,options)=>{
+   const u=new URL(url);
+   if(u.hostname==='api.groq.com'||u.pathname.endsWith('/reserve_groq_attempt')){calls++;throw Error('unexpected mutation');}
+   if(u.pathname==='/auth/v1/user')return json({id:user});
+   if(u.pathname==='/rest/v1/rpc/current_challenge')return json([{id:cid,prompt_limit:600}]);
+   if(u.pathname==='/rest/v1/challenges')return json([{title:'Friends creative beta v1',model_configs:config}]);
+   if(u.pathname==='/rest/v1/account_controls')return json([{account_status:'active'}]);
+   if(u.pathname==='/rest/v1/friends_beta_eligibility'){assert.equal(u.searchParams.get('user_id'),'eq.'+user);assert.equal(u.searchParams.get('challenge_id'),'eq.'+cid);return json(enrolled?[{enabled:true,expires_at:new Date(Date.now()+60000).toISOString()}]:[]);}
+   throw Error(url);
+ };
+ try{
+   assert.equal(await (await worker.fetch(req(null),configEnv)).json(),null);
+   assert.equal(await (await worker.fetch(req('user-token'),configEnv)).json(),null);
+   assert.equal((await worker.fetch(req('user-token','POST'),configEnv)).status,403);
+   enrolled=true;
+   assert.equal(await (await worker.fetch(req('user-token'),{...configEnv,GROQ_FRIENDS_BETA_ENABLED:'false'})).json(),null);
+   assert.equal((await (await worker.fetch(req('user-token'),configEnv)).json()).generationEnabled,true);
+   assert.equal(calls,0);
+ }finally{globalThis.fetch=original;}
+});

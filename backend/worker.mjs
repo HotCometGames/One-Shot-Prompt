@@ -3,7 +3,7 @@ import {STAGING_TEST_PROMPT,STAGING_TEST_CHALLENGE,BETA_CONSENT,BETA_CHALLENGE,v
 import {normalizeUsername} from '../src/username.js';
 import {withHtmlStorage} from './html-storage.mjs';
 import { enabled as hfReady, issueTicket, readTicket, authorizedProvider, verifyHtml, PREVIEW_CSP, dailyCap } from './inference.mjs';
-import {groqReady,groqTestWindow,groqLimits,eligibleGroqConfig,groqPrompt,executeGroq} from './groq.mjs';
+import {groqReady,groqTestWindow,friendsTestWindow,groqLimits,eligibleGroqConfig,groqPrompt,executeGroq} from './groq.mjs';
 const generationReady=env=>hfReady(env)||groqReady(env);
 const pinnedHfReady=(env,c)=>hfReady(env)&&c?.provider==='huggingface'&&c.model_name===env.HF_MODEL_NAME&&c.model_revision===env.HF_MODEL_REVISION&&/^[a-f0-9]{40}$/.test(c.model_revision||'')&&c.system_prompt_version==='html-v1'&&c.max_output_tokens>=1&&c.max_output_tokens<=4000&&c.max_html_bytes>=1&&c.max_html_bytes<=32768&&c.max_generation_seconds>=1&&c.max_generation_seconds<=80;
 const pinnedReady=(env,c)=>c?.provider==='groq'?groqReady(env)&&c.model_name==='openai/gpt-oss-120b'&&eligibleGroqConfig(c):pinnedHfReady(env,c);
@@ -20,6 +20,7 @@ const bad = (status,message) => { throw new HttpError(status,message); };
 const uuid = value => typeof value==='string' && UUID.test(value) ? value : bad(400,'Invalid identifier.');
 const int = (value, fallback, max) => value==null ? fallback : /^[0-9]+$/.test(String(value)) ? Math.min(Number(value),max) : bad(400,'Invalid pagination.');
 const json = (data,status=200,headers={}) => new Response(JSON.stringify(data),{status,headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff',...headers}});
+const safePublicCard=({user_id,avatar_url,...card})=>card;
 const safeProject = ({id,slug,challenge_id,title,description,visibility,moderation_status,published_at}) => ({id,slug,challengeId:challenge_id,title,description,visibility,moderationStatus:moderation_status,publishedAt:published_at});
 const safeAttempt = a => a ? {id:a.id,challengeId:a.challenge_id,status:a.status,claimed:a.claimed??!!a.user_id,title:a.title??a.draft_title,description:a.description??a.draft_description,tags:a.tags??a.draft_tags,publishedId:a.published_id??null} : null;
 
@@ -177,14 +178,23 @@ async function handle(request,env) {
     const [account]=await db.rows('account_controls',{select:'account_status',user_id:'eq.'+user,limit:'1'});
     return account?.account_status==='active';
   };
-  const betaEnabled=model=>env.GROQ_PRIVATE_BETA_ENABLED==='true'&&model?.title===BETA_CHALLENGE.title;
-  const requireGroqTester=async challengeId=>{
-    if(!await stagingTester(challengeId))bad(403,'This private staging test is not available to this account.');
+  const friendTitle='Friends creative beta v1';
+  const friendAuthorized=async (challengeId,model)=>{
+    if(model?.title!==friendTitle||!friendsTestWindow(env)||!user||challengeId!==env.FRIENDS_BETA_CHALLENGE_ID)return false;
+    const [account]=await db.rows('account_controls',{select:'account_status',user_id:'eq.'+user,limit:'1'});
+    if(account?.account_status!=='active')return false;
+    const [eligibility]=await db.rows('friends_beta_eligibility',{select:'enabled,expires_at',user_id:'eq.'+user,challenge_id:'eq.'+challengeId,limit:'1'});
+    return eligibility?.enabled===true&&Date.parse(eligibility.expires_at)>Date.now();
+  };
+  const allowedTester=async (challengeId,model)=>model?.title===friendTitle?friendAuthorized(challengeId,model):stagingTester(challengeId);
+  const betaEnabled=model=>env.GROQ_PRIVATE_BETA_ENABLED==='true'&&model?.title===BETA_CHALLENGE.title||env.GROQ_FRIENDS_BETA_ENABLED==='true'&&model?.title===friendTitle;
+  const requireGroqTester=async (challengeId,model)=>{
+    if(!await allowedTester(challengeId,model))bad(403,'This private staging test is not available to this account.');
   };
   const enforcePrivateTest=async challengeId=>{
     const model=await dailyModel(db,challengeId);
     if(!model?.model_configs?.provider)bad(404,'Challenge unavailable.');
-    if(model.model_configs.provider==='groq')await requireGroqTester(challengeId);
+    if(model.model_configs.provider==='groq')await requireGroqTester(challengeId,model);
     return model;
   };
   const identity=async()=>{
@@ -193,11 +203,24 @@ async function handle(request,env) {
     if(!guest||guest.claimed_by) bad(401,'Guest session required.');
     return {p_user:null,p_guest:guest.id};
   };
+  if(method==='GET'&&path==='/beta/starters'){
+    return json(await db.rpc('beta_starter_cards',{p_user:user}));
+  }
+  if(method==='POST'&&path==='/beta/vote'){
+    requireUser();await limit(request,env,'write');const data=await body(request);
+    if(!['starter-memory','starter-maze','starter-arcade'].includes(data.id)||typeof data.liked!=='boolean'||Object.keys(data).some(k=>!['id','liked'].includes(k)))bad(400,'Invalid vote.');
+    return json(await db.rpc('beta_starter_vote',{p_user:user,p_starter:data.id,p_liked:data.liked}));
+  }
+  if(method==='POST'&&path==='/beta/report'){
+    requireUser();await limit(request,env,'write');const data=await body(request);
+    if(!['starter-memory','starter-maze','starter-arcade'].includes(data.id)||!['broken','inappropriate','accessibility','other'].includes(data.reason))bad(400,'Invalid report.');
+    return json(await db.rpc('beta_starter_report',{p_user:user,p_starter:data.id,p_reason:data.reason}));
+  }
   if(method==='GET'&&path==='/challenge') {
     const [c]=await db.rpc('current_challenge');
     if(!c)return json(null);
     const daily=await dailyModel(db,c.id),config=daily?.model_configs;
-    if(config?.provider==='groq'&&!await stagingTester(c.id))return json(null);
+    if(config?.provider==='groq'&&!await allowedTester(c.id,daily))return json(null);
     return json({id:c.id,number:c.challenge_number,title:c.title,description:c.description,startsAt:c.starts_at,endsAt:c.ends_at,votingEndsAt:c.voting_ends_at,promptLimit:c.prompt_limit,provider:config?.provider??null,model:config?.model_name??null,generationEnabled:Boolean(pinnedReady(env,config)&&!(daily?.title===BETA_CHALLENGE.title&&!betaEnabled(daily))),...(config?.provider==='groq'&&betaEnabled(daily)?{privateBeta:true}:{} )});
   }
   if(method==='GET'&&path==='/session') {
@@ -223,8 +246,8 @@ async function handle(request,env) {
     const model=await dailyModel(db,challengeId),config=model?.model_configs;
     if(!pinnedReady(env,config))bad(503,'The pinned daily model is not configured. No attempt consumed.');
     if(config.provider==='groq'){
-      if(model.title===BETA_CHALLENGE.title&&!betaEnabled(model))bad(503,'Private creative beta is disabled.');
-      await requireGroqTester(challengeId);
+      if([BETA_CHALLENGE.title,friendTitle].includes(model.title)&&!betaEnabled(model))bad(503,'Private creative beta is disabled.');
+      await requireGroqTester(challengeId,model);
       if(betaEnabled(model)){
         if(data.consent!==BETA_CONSENT)bad(400,'Confirm the provider notice before generating. No attempt consumed.');
         try{validateBetaPrompt(data.prompt)}catch(err){bad(400,err.message+' No attempt consumed.');}
@@ -318,13 +341,13 @@ async function handle(request,env) {
   if(method==='GET'&&path==='/projects') {
     const sort=url.searchParams.get('sort')||'recent', challenge=url.searchParams.get('challengeId');
     if(!['recent','trending','daily','all-time'].includes(sort))bad(400,'Invalid sort.');
-    return json(await db.rpc('explore_projects',{p_user:user,p_sort:sort,p_tag:url.searchParams.get('tag'),p_challenge:challenge?uuid(challenge):null,p_limit:int(url.searchParams.get('limit'),20,50),p_offset:int(url.searchParams.get('offset'),0,10000)}));
+    return json((await db.rpc('explore_projects',{p_user:user,p_sort:sort,p_tag:url.searchParams.get('tag'),p_challenge:challenge?uuid(challenge):null,p_limit:int(url.searchParams.get('limit'),20,50),p_offset:int(url.searchParams.get('offset'),0,10000)})).map(safePublicCard));
   }
   if(method==='GET'&&path==='/project') {
     const slug=url.searchParams.get('id');
     if(!slug||!/^[-a-f0-9]{32,36}$/i.test(slug))bad(400,'Invalid project identifier.');
     const card=await db.rpc('get_public_project',{p_slug:slug,p_user:user});
-    if(!card)bad(404,'Project not found.');return json({...card,content_url:env.CONTENT_ORIGIN?env.CONTENT_ORIGIN+'/html/'+card.slug:null});
+    if(!card)bad(404,'Project not found.');return json({...safePublicCard(card),content_url:env.CONTENT_ORIGIN?env.CONTENT_ORIGIN+'/html/'+card.slug:null});
   }
   if(method==='POST'&&path==='/vote') {
     requireUser();await limit(request,env,'write');

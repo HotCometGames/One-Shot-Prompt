@@ -1,3 +1,4 @@
+import {starterId,starterHtml} from './starter-games.js';
 import {normalizeUsername} from './username.js';
 const TOKEN_KEY='one-shot-prompt:live-guest:v1';
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -43,7 +44,7 @@ export async function runInference({spaceOrigin,ticket,prompt,fetcher=fetch}){
 }
 const CSP="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; object-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'";
 export const isolatedPreview=html=>'<meta http-equiv="Content-Security-Policy" content="'+CSP+'"><meta name="referrer" content="no-referrer">'+html;
-export function createLiveService({apiUrl,contentOrigin,auth,storage=globalThis.localStorage,fetcher=fetch,inference=runInference}){
+export function createLiveService({apiUrl,contentOrigin,auth,friendsBeta=false,storage=globalThis.localStorage,fetcher=fetch,inference=runInference}){
   const origin=httpsOrigin(apiUrl), content=contentOrigin?httpsOrigin(contentOrigin):null;
   if(content===origin)throw Error('Content and application API origins must be separate.');
   let guest=null;
@@ -63,6 +64,7 @@ export function createLiveService({apiUrl,contentOrigin,auth,storage=globalThis.
     remember(await call('/guest',{method:'POST',data:{},token:false,guestAuth:false}));
   }
   const query=(path,params)=>path+'?'+new URLSearchParams(Object.entries(params).filter(([,v])=>v!=null));
+  const starterCards=async()=> (await call('/beta/starters',{guestAuth:false})).filter(p=>starterId(p.id)).map(p=>({id:p.id,slug:p.id,starter:true,title:p.title,description:p.description,author:author('OneShotPrompt'),tags:['starter','reviewed'],kind:p.id==='starter-memory'?'sort':p.id==='starter-maze'?'gravity':'stars',likes:clamp(p.likes),liked:!!p.liked,plays:0,trend:clamp(p.likes),age:0}));
   return {
     mode:'live',
     async updateUsername(value){if(!await auth.accessToken())throw Error('Sign in to edit your username.');return call('/profile/username',{method:'POST',data:{username:normalizeUsername(value)},guestAuth:false});},
@@ -99,17 +101,19 @@ export function createLiveService({apiUrl,contentOrigin,auth,storage=globalThis.
     async moderationPreview(projectId){const out=await call(query('/moderation/preview',{projectId}));return {review:out.review,preview:isolatedPreview(out.html)};},
     async moderationDecision(projectId,status,review){return call('/moderation/decision',{method:'POST',data:{projectId,status,review}});},
     async publishSaved(projectId){return call('/project/publish',{method:'POST',data:{projectId}});},
-    async report(id,reason){return call('/report',{method:'POST',data:{projectId:id,reason}});},
-    async listProjects({sort='trending',tag=null,challengeId=null}={}){return (await call(query('/projects',{sort,tag,challengeId,limit:50}))).map(mapProject);},
+    async report(id,reason){if(friendsBeta&&starterId(id))return call('/beta/report',{method:'POST',data:{id,reason}});return call('/report',{method:'POST',data:{projectId:id,reason}});},
+    async listProjects({sort='trending',tag=null,challengeId=null}={}){if(friendsBeta)return starterCards();return (await call(query('/projects',{sort,tag,challengeId,limit:50}))).map(mapProject);},
     async getProject(id){
+      if(friendsBeta)return (await starterCards()).find(p=>p.id===id)||null;
       try{return mapProject(await call(query('/project',{id})));}catch(err){if(err.status===404)return null;throw err;}
     },
     async toggleLike(id){
       if(!await auth.accessToken())throw Error('Sign in to vote.');
-      const project=await this.getProject(id);if(!project||!UUID.test(project.id))throw Error('Project unavailable.');
+      const project=await this.getProject(id);if(friendsBeta&&project?.starter)return (await call('/beta/vote',{method:'POST',data:{id,liked:!project.liked}})).liked;if(!project||!UUID.test(project.id))throw Error('Project unavailable.');
       return (await call('/vote',{method:'POST',data:{projectId:project.id,liked:!project.liked}})).liked;
     },
     async recordPlay(id){
+      if(friendsBeta&&starterId(id))return;
       const project=await this.getProject(id);if(!project)return;
       try{await ensureIdentity();await call('/play',{method:'POST',data:{projectId:project.id}});}catch{/* play count cannot block the game */}
     },
@@ -119,6 +123,7 @@ export function createLiveService({apiUrl,contentOrigin,auth,storage=globalThis.
       const own=author(profile.user?.username);
       return {user:{id:profile.user.id,...own},projects:(profile.projects||[]).map(p=>({...mapProject(p),author:own})),drafts:(profile.drafts||[]).map(p=>({...mapProject(p),author:own})),totalLikes:clamp(profile.total_likes),totalProjects:clamp(profile.total_projects),bestRank:profile.best_daily_rank};
     },
+    starterPreview(id){const html=starterHtml(id);return html?isolatedPreview(html):null;},
     async preview(challengeId){const {html}=await call(query('/attempt/preview',{challengeId}));return isolatedPreview(html);},
     contentUrl(project){if(!content||!project?.contentUrl)return null;const u=new URL(project.contentUrl);return u.origin===content&&u.pathname==='/html/'+project.slug&&!u.search&&!u.hash?u.href:null;},
   };

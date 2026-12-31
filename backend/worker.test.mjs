@@ -102,3 +102,23 @@ test('username writes authenticate owner, reject fields and invalid names, and r
     assert.equal(collision.status,409);assert.doesNotMatch(await collision.text(),/private diagnostic/);
   }finally {globalThis.fetch=original;}
 });
+test('friends starter public metadata, real verified vote identity, and reports are scoped',async()=>{
+ const original=globalThis.fetch;let votes=0,reports=0;
+ globalThis.fetch=async(url,options)=>{
+   const data=options.body?JSON.parse(options.body):null;
+   if(url.endsWith('/auth/v1/user'))return response({id});
+   if(url.endsWith('/rpc/beta_starter_cards')){assert.equal(data.p_user,null);return response([{id:'starter-memory',title:'Memory Garden',description:'Match pairs',likes:0,liked:false}]);}
+   if(url.endsWith('/rpc/beta_starter_vote')){votes++;assert.deepEqual(data,{p_user:id,p_starter:'starter-memory',p_liked:true});return response({liked:true,likes:1});}
+   if(url.endsWith('/rpc/beta_starter_report')){reports++;assert.deepEqual(data,{p_user:id,p_starter:'starter-memory',p_reason:'broken'});return response({reported:true});}
+   throw Error(url);
+ };
+ try{
+   const publicCards=await worker.fetch(req('/beta/starters'),env);assert.equal(publicCards.status,200);assert.equal((await publicCards.json())[0].likes,0);
+   assert.equal((await worker.fetch(req('/beta/vote','POST',{id:'starter-memory',liked:true}),env)).status,401);
+   const auth={Authorization:'Bearer user-token'};
+   assert.equal((await worker.fetch(req('/beta/vote','POST',{id:'starter-memory',liked:true,userId:other},auth),env)).status,400);
+   assert.equal((await worker.fetch(req('/beta/vote','POST',{id:'starter-memory',liked:true},auth),env)).status,200);
+   assert.equal((await worker.fetch(req('/beta/report','POST',{id:'starter-memory',reason:'broken'},auth),env)).status,200);
+   assert.equal(votes,1);assert.equal(reports,1);
+ }finally{globalThis.fetch=original;}
+});
