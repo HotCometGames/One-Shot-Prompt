@@ -29,7 +29,7 @@ try{
       case '/projects':data=publicApproved?[{...card,liked,likes:liked?1:0}]:[];break;
       case '/beta/starters':data=[{id:'starter-maze',title:'Maze Switch',description:'Reviewed starter',likes:0,liked:false}];break;
       case '/guest':assert.equal(d.consent,'guest-release-v1');assert.equal(d.eligibility,'adult');guestCalls++;data={token:'guest-token',expiresAt:'2099-01-01T00:00:00Z'};break;
-      case '/generate':assert.equal(req.headers()['x-guest-token'],'guest-token');assert.equal(d.consent,'guest-release-v1');assert.equal(d.eligibility,'adult');assert.equal(d.prompt,'Create a maze game with a star and restart.');generateCalls++;complete=true;data={provider:'groq',attempt:{id:cid,status:'completed'}};break;
+      case '/generate':assert.equal(req.headers()['x-guest-token'],'guest-token');assert.equal(d.consent,'guest-release-v1');assert.equal(d.eligibility,'adult');assert.equal(d.prompt,'Make a cozy café-management game with a penguin barista, randomized customers, upgrades, and a timer.');generateCalls++;complete=true;data={provider:'groq',attempt:{id:cid,status:'completed'}};break;
       case '/attempt':data=complete?{id:cid,challengeId:cid,status:'completed',claimed,title:draft?'Maze Game':'',description:draft?'Reach the star':'',tags:[]}:null;break;
       case '/attempt/preview':data={html:maze};break;
       case '/draft':draft=true;data={id:cid,challengeId:cid,status:'completed',claimed,title:d.title,description:d.description,tags:[]};break;
@@ -46,10 +46,10 @@ try{
    await page.goto(base);return {page,errors};
   }
   const blocked=await setup(320);
-  await blocked.page.getByRole('button',{name:'START PROMPT'}).click();await blocked.page.locator('#prompt').fill('Create a maze game with a star and restart.');await blocked.page.getByRole('button',{name:'Send prompt'}).click();await blocked.page.locator('#release-eligibility').selectOption('under13');await blocked.page.getByRole('button',{name:'I agree to send my prompt to Groq & take my shot'}).click();assert.equal(guestCalls,0);assert.equal(generateCalls,0);
+  await blocked.page.getByRole('button',{name:'START PROMPT'}).click();await blocked.page.locator('#prompt').fill('Make a cozy café-management game with a penguin barista, randomized customers, upgrades, and a timer.');await blocked.page.getByRole('button',{name:'Send prompt'}).click();await blocked.page.locator('#release-eligibility').selectOption('under13');await blocked.page.getByRole('button',{name:'I agree to send my prompt to Groq & take my shot'}).click();assert.equal(guestCalls,0);assert.equal(generateCalls,0);
   await blocked.page.getByRole('link',{name:'Explore'}).click();await blocked.page.getByRole('button',{name:'Play Maze Switch'}).waitFor();await blocked.page.close();
   const {page,errors}=await setup(390);
-  await page.getByRole('button',{name:'START PROMPT'}).click();await page.locator('#prompt').fill('Create a maze game with a star and restart.');await page.getByRole('button',{name:'Send prompt'}).click();await page.locator('#release-eligibility').selectOption('adult');await page.getByRole('button',{name:'I agree to send my prompt to Groq & take my shot'}).click();
+  await page.getByRole('button',{name:'START PROMPT'}).click();await page.locator('#prompt').fill('Make a cozy café-management game with a penguin barista, randomized customers, upgrades, and a timer.');await page.getByRole('button',{name:'Send prompt'}).click();await page.locator('#release-eligibility').selectOption('adult');await page.getByRole('button',{name:'I agree to send my prompt to Groq & take my shot'}).click();
   await page.locator('iframe.preview').waitFor();assert.equal(await page.locator('iframe.preview').getAttribute('sandbox'),'allow-scripts');assert.equal(await page.getByRole('button',{name:'Save to account'}).count(),1);
   const frame=page.frameLocator('iframe.preview');await frame.getByRole('button',{name:'Right'}).click();await frame.getByRole('button',{name:'Down'}).click();assert.equal(await frame.locator('#score').innerText(),'0');
   await page.locator('[name="title"]').fill('Maze Game');await page.locator('textarea[name="description"]').fill('Reach the star');

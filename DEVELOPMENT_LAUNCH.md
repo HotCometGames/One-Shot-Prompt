@@ -409,7 +409,7 @@ Public creation Pilot gates: exact challenge title `Public creative beta v1`,
 after verified administrator review. Friends/private flags remain off.
 Cloudflare Worker uses trusted request.cf.country to restrict creation to US.
 Missing/other countries fail closed; no user address sent to Groq. Server
-validates consent version, eligible response, restricted vocabulary, exact
+validates consent version, eligible response, heuristic free-text risk screening, exact
 challenge and signed guest identity before quota. The browser asks neutral
 eligibility categories before initial sign-in or provider submission, retains
 a session-only eligibility decision to prevent simple back-button changes,
@@ -468,3 +468,6 @@ requests, parent/admin verifies the requesting authenticated account and
 handles removal of linked public projects, identity and data, preserving
 nonidentifying quota totals and object reference-safe deletion. The operator
 monitors pending reviews, reports and removal requests during pilot.
+
+### Free-text pilot hotfix
+Natural Unicode game descriptions now accept arbitrary ordinary vocabulary with a 600-character cap. The browser and Worker apply heuristic checks for contact details, credentials, explicitly unsafe themes, executable code, rule bypass and unauthorized access; the model treats supplied text as untrusted game-design data and refuses unsafe requests. Existing HTML structural/output screening, sandbox, independent review, consent and network/rolling caps remain. Automated screening is imperfect and will not identify every unsafe or personally identifying phrase; no promise of complete moderation. No extra moderation inference or provider cost.

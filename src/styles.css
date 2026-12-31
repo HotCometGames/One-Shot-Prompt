@@ -412,3 +412,5 @@ dialog .consent-submit{white-space:normal;overflow-wrap:anywhere;line-height:1.1
   dialog:has(.consent-submit) p{font-size:19px;line-height:1.2}
   dialog .consent-submit{font-size:20px;padding:10px 12px}
 }
+
+.prompt-counter{display:block;text-align:right;font-size:14px;margin-top:3px;color:#b8e2ad;font-variant-numeric:tabular-nums}
