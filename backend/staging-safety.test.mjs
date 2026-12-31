@@ -14,7 +14,7 @@ test('maintenance is off by default and only acknowledges unreferenced deleted s
     calls.push(u.pathname);
     if(u.pathname==='/rest/v1/storage_deletions'){
       if(options.method==='DELETE'){acks.push(u.searchParams.get('storage_key'));return new Response(null,{status:204});}
-      assert.equal(u.searchParams.get('queued_at'),'lte.2026-12-29T11:30:00.000Z');assert.equal(u.searchParams.get('limit'),'25');
+      assert.equal(u.searchParams.get('queued_at'),'lte.2026-12-29T11:30:00.000Z');assert.equal(u.searchParams.get('limit'),'8');
       return response([a,b,c,d].map(id=>({storage_key:key(id),queued_at})));
     }
     if(u.pathname==='/rest/v1/attempts')return response(u.searchParams.get('id')==='eq.'+d?[{id:d}]:[]);

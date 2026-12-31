@@ -5,7 +5,7 @@ import {STAGING_TEST_PROMPT,STAGING_TEST_CHALLENGE,BETA_CONSENT,BETA_CHALLENGE,v
 import {normalizeUsername} from '../src/username.js';
 import {withHtmlStorage} from './html-storage.mjs';
 import { enabled as hfReady, issueTicket, readTicket, authorizedProvider, verifyHtml, PREVIEW_CSP, dailyCap } from './inference.mjs';
-import {groqReady,groqTestWindow,friendsTestWindow,releaseTestWindow,groqLimits,eligibleGroqConfig,groqPrompt,executeGroq} from './groq.mjs';
+import {groqReady,groqTestWindow,friendsTestWindow,releaseTestWindow,dailyReleaseEnabled,groqLimits,eligibleGroqConfig,groqPrompt,executeGroq} from './groq.mjs';
 const generationReady=env=>hfReady(env)||groqReady(env);
 const pinnedHfReady=(env,c)=>hfReady(env)&&c?.provider==='huggingface'&&c.model_name===env.HF_MODEL_NAME&&c.model_revision===env.HF_MODEL_REVISION&&/^[a-f0-9]{40}$/.test(c.model_revision||'')&&c.system_prompt_version==='html-v1'&&c.max_output_tokens>=1&&c.max_output_tokens<=4000&&c.max_html_bytes>=1&&c.max_html_bytes<=32768&&c.max_generation_seconds>=1&&c.max_generation_seconds<=80;
 const pinnedReady=(env,c)=>c?.provider==='groq'?groqReady(env)&&c.model_name==='openai/gpt-oss-120b'&&eligibleGroqConfig(c):pinnedHfReady(env,c);
@@ -111,7 +111,7 @@ async function body(request,maxBytes=8192) {
 // Trusted model configuration is read from the immutable released challenge,
 // never from the browser's submitted model, provider or generation options.
 async function dailyModel(db,challengeId){
-  const [c]=await db.rows('challenges',{select:'title,description,model_configs(provider,model_name,model_revision,system_prompt_version,max_input_characters,max_output_tokens,max_html_bytes,max_generation_seconds)',id:'eq.'+uuid(challengeId),limit:'1'});
+  const [c]=await db.rows('challenges',{select:'title,description,release_day,model_configs(provider,model_name,model_revision,system_prompt_version,max_input_characters,max_output_tokens,max_html_bytes,max_generation_seconds)',id:'eq.'+uuid(challengeId),limit:'1'});
   return c||null;
 }
 async function verifiedStorage(env,attemptId,html,max){
@@ -188,10 +188,11 @@ async function handle(request,env) {
     const [eligibility]=await db.rows('friends_beta_eligibility',{select:'enabled,expires_at',user_id:'eq.'+user,challenge_id:'eq.'+challengeId,limit:'1'});
     return eligibility?.enabled===true&&Date.parse(eligibility.expires_at)>Date.now();
   };
-  const isPublicRelease=model=>model?.title===RELEASE_TITLE;
-  const publicReady=(challengeId,model)=>isPublicRelease(model)&&releaseTestWindow(env)&&challengeId===env.PUBLIC_BETA_CHALLENGE_ID&&request.cf?.country==='US';
+  const isDailyRelease=model=>Number.isInteger(model?.release_day)&&model.release_day>0;
+  const isPublicRelease=model=>isDailyRelease(model)||model?.title===RELEASE_TITLE;
+  const publicReady=(challengeId,model)=>isPublicRelease(model)&&request.cf?.country==='US'&&(isDailyRelease(model)?dailyReleaseEnabled(env)&&model.model_configs?.system_prompt_version==='html-v2':releaseTestWindow(env)&&challengeId===env.PUBLIC_BETA_CHALLENGE_ID);
   const allowedTester=async (challengeId,model)=>isPublicRelease(model)?publicReady(challengeId,model):model?.title===friendTitle?friendAuthorized(challengeId,model):stagingTester(challengeId);
-  const betaEnabled=model=>isPublicRelease(model)&&env.GROQ_PUBLIC_BETA_ENABLED==='true'||env.GROQ_PRIVATE_BETA_ENABLED==='true'&&model?.title===BETA_CHALLENGE.title||env.GROQ_FRIENDS_BETA_ENABLED==='true'&&model?.title===friendTitle;
+  const betaEnabled=model=>isPublicRelease(model)&&(isDailyRelease(model)?dailyReleaseEnabled(env):env.GROQ_PUBLIC_BETA_ENABLED==='true')||env.GROQ_PRIVATE_BETA_ENABLED==='true'&&model?.title===BETA_CHALLENGE.title||env.GROQ_FRIENDS_BETA_ENABLED==='true'&&model?.title===friendTitle;
   const requireGroqTester=async (challengeId,model)=>{
     if(!await allowedTester(challengeId,model))bad(403,'This private staging test is not available to this account.');
   };
@@ -225,7 +226,7 @@ async function handle(request,env) {
     if(!c)return json(null);
     const daily=await dailyModel(db,c.id),config=daily?.model_configs;
     if(config?.provider==='groq'&&!isPublicRelease(daily)&&!await allowedTester(c.id,daily))return json(null);
-    return json({id:c.id,number:c.challenge_number,title:c.title,description:c.description,startsAt:c.starts_at,endsAt:c.ends_at,votingEndsAt:c.voting_ends_at,promptLimit:c.prompt_limit,provider:config?.provider??null,model:config?.model_name??null,generationEnabled:Boolean(pinnedReady(env,config)&&(!isPublicRelease(daily)||publicReady(c.id,daily))&&!(daily?.title===BETA_CHALLENGE.title&&!betaEnabled(daily))),...(isPublicRelease(daily)?{publicRelease:true,privateBeta:true}:config?.provider==='groq'&&betaEnabled(daily)?{privateBeta:true}:{} )});
+    return json({id:c.id,number:daily?.release_day??c.challenge_number,title:c.title,description:c.description,startsAt:c.starts_at,endsAt:c.ends_at,votingEndsAt:c.voting_ends_at,promptLimit:c.prompt_limit,provider:config?.provider??null,model:config?.model_name??null,generationEnabled:Boolean(pinnedReady(env,config)&&(!isPublicRelease(daily)||publicReady(c.id,daily))&&!(daily?.title===BETA_CHALLENGE.title&&!betaEnabled(daily))),...(isPublicRelease(daily)?{publicRelease:true,privateBeta:true}:config?.provider==='groq'&&betaEnabled(daily)?{privateBeta:true}:{} )});
   }
   if(method==='GET'&&path==='/session') {
     if(!user)return json(null);
@@ -234,8 +235,11 @@ async function handle(request,env) {
   }
   if(method==='POST'&&path==='/guest') {
     if(user)bad(409,'Already signed in.');
-    if(releaseTestWindow(env)){
-      if(request.cf?.country!=='US')bad(403,'This creation pilot is limited to the United States.');
+    if(releaseTestWindow(env)||dailyReleaseEnabled(env)){
+      if(request.cf?.country!=='US')bad(403,'Daily creation is currently limited to the United States.');
+      const [active]=await db.rpc('current_challenge');
+      const model=active?await dailyModel(db,active.id):null;
+      if(!active||!publicReady(active.id,model)||!pinnedReady(env,model?.model_configs))bad(503,'Daily creation is paused.');
       const data=await body(request);
       if(data.consent!==RELEASE_CONSENT||!eligibleBand(data.eligibility))bad(403,'Confirm eligibility and privacy before creating.');
     }else if(env.WORKER_MODE==='api'&&!hfReady(env))bad(503,'Guest creation is paused.');
@@ -275,7 +279,7 @@ async function handle(request,env) {
     if(config.provider!=='groq')bad(503,'The pinned daily model is unavailable. No attempt consumed.');
     if(!isPublicRelease(model)&&(!args.p_user||args.p_guest))bad(403,'Private staging test only.');
     const limits=groqLimits(env);
-    let prepared;try{prepared=groqPrompt(betaEnabled(model)?BETA_CHALLENGE:STAGING_TEST_CHALLENGE,betaEnabled(model)?validateBetaPrompt(data.prompt):STAGING_TEST_PROMPT,config,limits)}catch{bad(400,'The prompt exceeds the configured free-tier token budget. No attempt consumed.');}
+    let prepared;try{prepared=groqPrompt(isDailyRelease(model)?{title:model.title,description:model.description+' '+BETA_CHALLENGE.description}:betaEnabled(model)?BETA_CHALLENGE:STAGING_TEST_CHALLENGE,betaEnabled(model)?validateBetaPrompt(data.prompt):STAGING_TEST_PROMPT,config,limits)}catch{bad(400,'The prompt exceeds the configured free-tier token budget. No attempt consumed.');}
     let networkArgs={};
     if(isPublicRelease(model)){
       let prefix;try{prefix=networkPrefix(request.headers.get('CF-Connecting-IP'))}catch{bad(503,'Network eligibility unavailable.');}
@@ -454,10 +458,10 @@ export async function runMaintenance(env,{reconcile=false,now=new Date()}={}){
   if(env.MAINTENANCE_ENABLED!=='true'||!env.HTML_BUCKET)return {enabled:false};
   const db=service(env);
   await db.rpc('maintenance');
-  if(env.GROQ_PUBLIC_BETA_ENABLED==='true')await db.rpc('purge_expired_release_networks');
+  await db.rpc('purge_expired_release_networks');
   if(reconcile)await db.rpc('reconcile_likes');
   const cutoff=new Date(now.getTime()-30*60*1000).toISOString();
-  const queued=await db.rows('storage_deletions',{select:'storage_key,queued_at',queued_at:'lte.'+cutoff,order:'queued_at.asc',limit:'25'});
+  const queued=await db.rows('storage_deletions',{select:'storage_key,queued_at',queued_at:'lte.'+cutoff,order:'queued_at.asc',limit:'8'});
   let deleted=0,retained=0,failed=0;
   for(const row of queued){
     const key=row.storage_key;

@@ -24,7 +24,7 @@ try{
     let data;
     switch(path){
       case '/health':data={generationEnabled:false};break;
-      case '/challenge':data={id:cid,number:9,title:'Public creative beta v1',description:'Build a playable game.',promptLimit:600,provider:'groq',model:'openai/gpt-oss-120b',privateBeta:true,publicRelease:true,generationEnabled:true,startsAt:'2026-12-31T00:00:00Z',endsAt:'2099-01-01T00:00:00Z'};break;
+      case '/challenge':data={id:cid,number:1,title:'One Button',description:'Build a game controlled with only one button or tap.',promptLimit:600,provider:'groq',model:'openai/gpt-oss-120b',privateBeta:true,publicRelease:true,generationEnabled:true,startsAt:'2026-12-31T00:00:00Z',endsAt:'2099-01-01T00:00:00Z'};break;
       case '/session':data=auth?{id:'test-user',username:'testplayer'}:null;break;
       case '/projects':data=publicApproved?[{...card,liked,likes:liked?1:0}]:[];break;
       case '/beta/starters':data=[{id:'starter-maze',title:'Maze Switch',description:'Reviewed starter',likes:0,liked:false}];break;

@@ -4,8 +4,9 @@ declare u uuid:=gen_random_uuid(); u2 uuid:=gen_random_uuid(); cfg uuid; ch uuid
 begin
  if has_table_privilege('authenticated','public.release_network_attempts','SELECT') or has_function_privilege('anon','public.reserve_release_groq_attempt(uuid,uuid,uuid,text,integer,integer,integer,integer,integer,integer,integer,text)','EXECUTE') then raise exception 'unsafe release grant';end if;
  insert into auth.users(id,aud,role,email) values(u,'authenticated','authenticated',u||'@example.invalid'),(u2,'authenticated','authenticated',u2||'@example.invalid');
- insert into public.model_configs(provider,model_name,model_revision,system_prompt_version,max_input_characters,max_output_tokens,max_html_bytes,max_generation_seconds) values('groq','openai/gpt-oss-120b','provider-managed','html-v1',600,2000,32768,30) returning id into cfg;
- insert into public.challenges(challenge_number,title,description,starts_at,ends_at,voting_ends_at,model_config_id,status) values(9999,'Public creative beta v1','test',now()-interval '1 minute',now()+interval '30 minutes',now()+interval '31 minutes',cfg,'scheduled') returning id into ch;
+ insert into public.model_configs(provider,model_name,model_revision,system_prompt_version,max_input_characters,max_output_tokens,max_html_bytes,max_generation_seconds) values('groq','openai/gpt-oss-120b','provider-managed','html-v2',600,2000,32768,30) returning id into cfg;
+ insert into public.challenges(challenge_number,release_day,title,description,starts_at,ends_at,voting_ends_at,model_config_id,status) values(9999,9999,'One Button','test',now()-interval '1 minute',now()+interval '30 minutes',now()+interval '31 minutes',cfg,'scheduled') returning id into ch;
+ begin update public.challenges set release_day=null where id=ch;raise exception 'release marker changed' using errcode='ZX001';exception when raise_exception then null;end;
  g:=public.open_guest(repeat('a',64));g2:=public.open_guest(repeat('b',64));
  result:=public.reserve_release_groq_attempt(null,g.id,ch,repeat('c',64),50,10,1024,10,40000,4,6500,repeat('d',64));
  a:=(result->'attempt'->>'id')::uuid;

@@ -226,3 +226,29 @@ test('public guest release demands US request, consent, eligible band and signed
   assert.equal((await worker.fetch(make('/generate',payload,'US',token),publicEnv)).status,201);assert.equal(calls,1);assert.equal(reserves,1);
  }finally{globalThis.fetch=original;}
 });
+
+test('daily release uses marked stored challenge not a fixed pilot ID, displays public day and pinned theme, denies outside eligibility',async()=>{
+ const original=globalThis.fetch;let calls=0,reserves=0,active=true;let releaseDay=1;let modelVersion='html-v2';
+ const v2Config={...config,system_prompt_version:'html-v2'};
+ const cfg={...env,INFERENCE_CALLBACK_SECRET:undefined,GROQ_TESTER_USER_ID:undefined,GROQ_DAILY_RELEASE_ENABLED:'true',HTML_BUCKET:{put:async()=>({})}};
+ const make=(path,data,country='US',token)=>{const req=new Request('https://api.example'+path,{method:data?'POST':'GET',headers:{Origin:'https://game.example','CF-Connecting-IP':'192.0.2.1','Content-Type':'application/json',...(token?{'X-Guest-Token':token}:{})},...(data?{body:JSON.stringify(data)}:{})});Object.defineProperty(req,'cf',{value:{country}});return req;};
+ globalThis.fetch=async(url,options)=>{const u=new URL(url),data=options.body?JSON.parse(options.body):null;
+  if(u.hostname==='api.groq.com'){calls++;assert.match(data.messages[0].content,/untrusted game-design data/);assert.match(data.messages[1].content,/Challenge: One Button/);assert.match(data.messages[1].content,/just one button/);return json({...good,choices:[{finish_reason:'stop',message:{content:'<html><button>Start</button><script>let score=0;</script></html>'}}]});}
+  if(u.pathname==='/rest/v1/rpc/current_challenge')return json(active?[{id:cid,challenge_number:5,prompt_limit:600,title:'One Button',description:'Build a game with just one button.'}]:[]);
+  if(u.pathname==='/rest/v1/challenges')return json([{title:'One Button',description:'Build a game with just one button.',release_day:releaseDay,model_configs:{...v2Config,system_prompt_version:modelVersion}}]);
+  if(u.pathname==='/rest/v1/rpc/open_guest')return json({id});
+  if(u.pathname==='/rest/v1/guest_sessions')return json([{id,expires_at:new Date(Date.now()+60000).toISOString(),claimed_by:null}]);
+  if(u.pathname==='/rest/v1/rpc/reserve_release_groq_attempt'){reserves++;assert.equal(data.p_challenge,cid);assert.equal(data.p_user,null);return json({attempt:{id,challenge_id:cid,status:'generating'},dispatch_before:new Date(Date.now()+15000).toISOString()});}
+  if(u.pathname==='/rest/v1/rpc/finish_groq_usage')return json({state:'success'});if(u.pathname==='/rest/v1/rpc/finish_generation')return json({id,challenge_id:cid,status:'completed'});throw Error(url);
+ };
+ try{const c=await worker.fetch(make('/challenge'),cfg);assert.equal(c.status,200);const d=await c.json();assert.equal(d.number,1);assert.equal(d.generationEnabled,true);assert.equal((await (await worker.fetch(make('/challenge',null,'CA'),cfg)).json()).generationEnabled,false);
+  const consent={consent:'guest-release-v1',eligibility:'adult'};assert.equal((await worker.fetch(make('/guest',{...consent,eligibility:'under13'}),cfg)).status,403);
+  active=false;assert.equal((await (await worker.fetch(make('/challenge'),cfg)).json()),null);assert.equal((await worker.fetch(make('/guest',consent),cfg)).status,503);active=true;
+  modelVersion='html-v1';assert.equal((await worker.fetch(make('/guest',consent),cfg)).status,503);modelVersion='html-v2';
+  releaseDay=null;assert.equal((await (await worker.fetch(make('/challenge'),cfg)).json()),null);releaseDay=1;
+  const guest=await worker.fetch(make('/guest',consent),cfg);assert.equal(guest.status,201);const token=(await guest.json()).token;
+  const payload={...consent,challengeId:cid,prompt:'Make a cozy café game with a penguin barista.'};
+  assert.equal((await worker.fetch(make('/generate',payload,'US',token),{...cfg,GROQ_DAILY_RELEASE_ENABLED:'false'})).status,503);assert.equal(calls,0);assert.equal(reserves,0);
+  assert.equal((await worker.fetch(make('/generate',payload,'US',token),cfg)).status,201);assert.equal(calls,1);assert.equal(reserves,1);
+ }finally{globalThis.fetch=original;}
+});

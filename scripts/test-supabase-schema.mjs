@@ -26,5 +26,12 @@ try{
  console.log('PASS friends beta verified votes, cross-account state, reports, removal and grants');
  await db.exec(await readFile(join(root,'supabase/tests/guest_release.sql'),'utf8'));
  console.log('PASS release network replay prevention, guest claim, review and persisted voting');
+ const seed=await readFile(join(root,'supabase/seeds/daily-release-first-ten.sql'),'utf8');
+ await db.exec(seed);await db.exec(seed);
+ const {rows}=await db.query(`select count(*)::int as days,min(starts_at)::text as start,max(ends_at)::text as finish from public.challenges where release_day is not null`);
+ if(rows[0].days!==10||!rows[0].start.startsWith('2026-12-31 06:00:00')||!rows[0].finish.startsWith('2027-01-10 06:00:00'))throw Error('unexpected schedule '+JSON.stringify(rows));
+ const boundary=await db.query(`select count(*)::int as n from generate_series(1,10) d where (select count(*) from public.challenges c where c.release_day is not null and c.starts_at<=timestamp with time zone '2026-12-31 06:00:00+00'+(d-1)*interval '24 hours' and c.ends_at>timestamp with time zone '2026-12-31 06:00:00+00'+(d-1)*interval '24 hours')=1`);
+ if(boundary.rows[0].n!==10)throw Error('daily rollover overlap/gap');
+ console.log('PASS ten stored daily challenges, idempotent seed, midnight CST rollover and exact bounds');
 }catch(e){console.error('FAILED',e.message,e.code,e.detail,e.where,e.position);process.exitCode=1}
 finally{await db.close()}

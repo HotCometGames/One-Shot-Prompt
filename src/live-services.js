@@ -70,17 +70,18 @@ export function createLiveService({apiUrl,contentOrigin,auth,friendsBeta=false,r
     async updateUsername(value){if(!await auth.accessToken())throw Error('Sign in to edit your username.');return call('/profile/username',{method:'POST',data:{username:normalizeUsername(value)},guestAuth:false});},
     async requestRemoval(){if(!await auth.accessToken())throw Error('Sign in first.');return call('/release/removal-request',{method:'POST',data:{confirm:true},guestAuth:false});},
     async readiness(){return call('/health',{token:false,guestAuth:false});},
-    async getChallenge(){
+    async getChallenge({skipRecovery=false}={}){
       const c=await call('/challenge',{guestAuth:false});
-      if(c){const mapped={...c,deadline:c.endsAt,date:datePart(c.startsAt)};if(releaseMode&&c.publicRelease)try{storage.setItem('one-shot-prompt:last-release',JSON.stringify(mapped))}catch{}return mapped;}
-      if(releaseMode){
+      if(releaseMode&&!skipRecovery){
         try{const previous=JSON.parse(storage.getItem('one-shot-prompt:last-release')||'null');
-          if(previous?.publicRelease&&UUID.test(previous.id)&&(guestToken()||await auth.accessToken())){
+          if(previous?.publicRelease&&UUID.test(previous.id)&&previous.id!==c?.id&&(guestToken()||await auth.accessToken())){
             const attempt=await this.getAttempt(previous.id);
-            if(attempt?.status==='complete')return {...previous,generationEnabled:false};
+            if(attempt?.status==='complete'&&!attempt.publishedId)return {...previous,generationEnabled:false,recovery:true};
           }
         }catch{/* no recoverable result */}
       }
+      if(c){const mapped={...c,deadline:c.endsAt,date:datePart(c.startsAt)};if(releaseMode&&c.publicRelease)try{storage.setItem('one-shot-prompt:last-release',JSON.stringify(mapped))}catch{}return mapped;}
+      if(skipRecovery)try{storage.removeItem('one-shot-prompt:last-release')}catch{}
       return null;
     },
     async getSession(){if(!await auth.accessToken())return null;const s=await call('/session');return s?{id:s.id,...author(s.username)}:null;},

@@ -1,9 +1,9 @@
 import {RELEASE_CONSENT,eligibleBand} from './release-consent.js';
-import {STAGING_TEST_PROMPT,BETA_CONSENT,validateBetaPrompt} from './staging-test.js';
+import {STAGING_TEST_PROMPT,BETA_CONSENT,validateBetaPrompt} from './staging-test.js?v=daily-release-1';
 import {needsUsername,normalizeUsername,USERNAME_RULES} from './username.js';
 import { api as demoApi, rank, tagsFrom } from './services.js';
 import { GAME_CONFIG } from './game-config.js';
-import { createLiveService } from './live-services.js';
+import { createLiveService } from './live-services.js?v=daily-release-1';
 import { mountGoogleButton } from './google-signin.js';
 let api=demoApi;
 const friendsBeta=GAME_CONFIG.mode!=='live'&&new URL(location.href).searchParams.get('friends-beta')==='1';
@@ -123,7 +123,9 @@ function navigate(tab){location.hash=tab}
 function fmtDate(day){const date=new Date(day+'T00:00:00Z');return Number.isNaN(+date)?'':new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric',timeZone:'UTC'}).format(date)}
 function clockText(){const ms=Math.max(0,Date.parse(state.challenge?.deadline||0)-Date.now());return [Math.floor(ms/3600000),Math.floor(ms/60000)%60,Math.floor(ms/1000)%60].map(n=>String(n).padStart(2,'0')).join(':')}
 function updateClock(){const t=document.querySelector('[data-countdown]');if(t)t.textContent=clockText()}
-setInterval(updateClock,1000);
+setInterval(()=>{updateClock();const b=app.querySelector('[data-next-day]');if(b)b.disabled=Date.now()<Date.parse(state.challenge?.deadline||0);},1000);
+let dailyRefresh=false;
+setInterval(async()=>{if(!releaseMode||dailyRefresh||state.loading||dialog.open||route().tab!=='today'||state.attempt?.status==='complete'||(state.challenge&&Date.parse(state.challenge.deadline)>Date.now()))return;dailyRefresh=true;try{await startGame()}finally{dailyRefresh=false}},30000);
 const sectionTitle=(title,sub='')=>`<div class="section-heading"><h2>${title}</h2>${sub?'<p>'+sub+'</p>':''}</div>`;
 const avatar = a => `<span class="avatar" style="--avatar:${esc(a.color)}">${esc(a.initials)}</span>`;
 const tagList = tags => tags.map(t=>`<span class="tag">${esc(t)}</span>`).join('');
@@ -134,7 +136,7 @@ function table(list, expanded, type){return `<div class="leaderboard"><div class
 function shell(title, body, extra=''){return `<div class="page"><div class="page-heading"><div><h1>${title}</h1>${extra}</div></div>${body}</div>`}
 function today(){
   const c=state.challenge,a=state.attempt;
-  if(releaseMode&&!c)return shell('Daily prompt','<section class="workbench"><h2>One prompt. One creation.</h2><p>Daily AI creation is paused while the public pilot is prepared. You can still play reviewed games and vote with an account. <a href="privacy.html">Privacy and test terms</a>.</p><a class="button primary" href="#explore">Play games ▸</a></section>');
+  if(releaseMode&&(!c||!generationReady&&!a))return `<div class="today-page is-idle">${agentRoom('idle','<h1 class="landing-wordmark"><span class="sr-only">ONE SHOT PROMPT</span><canvas class="pixel-wordmark" width="161" height="16" data-prompt-wordmark aria-hidden="true"></canvas><canvas width="24" height="24" data-prompt-mascot aria-hidden="true"></canvas></h1><button class="button primary room-start" data-retry>START PROMPT <span aria-hidden="true">▸▸</span></button><p class="daily-availability" role="status">'+(c?esc(c.title)+' · Creation is currently unavailable.':'Next daily challenge at midnight Central Time.')+'</p>')}</div>`;
   if(friendsBeta&&!c)return shell('Friends beta','<p>Play the reviewed starter games free. Sign in only if you want to vote. Prompt generation is limited to individually approved testers and may be turned off.</p><a class="button primary" href="#explore">Play starter games ▸</a>');
   if(privateTest&&!c)return shell('Private staging test','<p>Only the designated test account can access this temporary test. The public game remains in demo mode.</p>'+(!realAccount?'<button class="button primary" data-demo-signin>Sign in with Google ▸</button>':'<button class="button outline" data-retry>Refresh access</button>'));
   if(live&&!c)return shell('Daily prompt' ,'<p>No daily challenge is scheduled yet. Check back soon.</p><button class="button outline" data-retry>Refresh</button>');
@@ -150,7 +152,7 @@ function today(){
   }
   let body;
   body=`<section class="workbench result-panel"><div class="result-header"><div><span class="eyebrow success">▰ INFERENCE COMPLETE</span><h2>YOUR PROJECT</h2><div class="result-metrics"><span>RUN: 01/01</span><span class="rarity">STATUS: COMPLETE</span></div></div><div class="row"><button class="button outline small" data-restart>↻ Restart</button><button class="button outline small" data-fullscreen>⛶ Fullscreen</button></div></div><iframe class="preview" title="Your project" sandbox="allow-scripts" allowfullscreen></iframe><p class="muted demo-note">${live?(privateTest?'Verified AI-generated result · Private staging test, not a public entry.':'Verified AI-generated result · Your preview is private until approved and published.'):'Demo result · A prebuilt interactive example, not an AI-generated response.'}</p><form id="metadata" class="metadata"><h3>Make it yours.</h3><label>Project title<input name="title" maxlength="60" placeholder="Give your project a name" required value="${esc(a.title)}" ${a.publishedId?'readonly':''}></label><label>Description<textarea name="description" maxlength="240" rows="2" placeholder="What did you make?" required ${a.publishedId?'readonly':''}>${esc(a.description)}</textarea></label><label>Tags <span class="muted">(optional, separated by commas)</span><input name="tags" placeholder="game, physics, fun" value="${esc(a.tags.join(', '))}" ${a.publishedId?'readonly':''}></label>${privateTest?'<button class="button primary" type="submit">Save private test draft ▸</button>':a.publishedId?`<div class="save-panel"><strong>${live?'Published publicly.':'Published in this browser.'}</strong><button type="button" class="button primary" data-share="${esc(a.publishedId)}">Share project ↗</button><button type="button" class="button outline" data-open="${esc(a.publishedId)}">View project</button></div>`:state.session&&a.claimed?`<button class="button primary" type="submit">${live?'Submit for review / publish ↗':'Publish project ↗'}</button>`:`<div class="save-panel"><div><strong>Save your creation.</strong><p>${live?'Sign in to claim your creation without losing your shot. You can submit it for review when ready.':'Claim your project and track its rank in your profile. This is a local demo result. Save it to a demo profile on this device; it cannot enter real competition rankings.'}</p></div><button class="button primary" type="submit">${live?'Save to account ↗':'Save to demo profile ↗'}</button><button type="button" class="text-button" data-not-now>Not now</button></div>`}</form></section>`;
-  return `<div class="today-page is-active ${mode==='complete'?'has-result':''}">${agentRoom(mode, `<div class="terminal-zone active-zone">${challenge}${body}</div>`)}</div>`;
+  return `<div class="today-page is-active ${mode==='complete'?'has-result':''}">${agentRoom(mode, `<div class="terminal-zone active-zone">${challenge}${body}${releaseMode&&mode==='complete'?'<button class="button outline small" data-next-day '+(Date.now()<Date.parse(c.deadline)?'disabled':'')+'>Next daily challenge ▸</button><p class="muted">Save your guest game before moving on.</p>':''}</div>`)}</div>`;
 }
 // Explore is intentionally separate from the Today laboratory. The same data service
 // powers the arcade, its voting controls, and the high-score board.
@@ -175,7 +177,7 @@ function dailyPodium(list){
 }
 function friendsExplore(){
   const rows=[...state.projects].sort((a,b)=>b.likes-a.likes||a.title.localeCompare(b.title));
-  return `<div class="arcade-page"><header class="arcade-banner"><div class="arcade-brand"><h1>${releaseMode?'EXPLORE':'FRIENDS BETA'}</h1><p>Play reviewed creations and starter games. Vote for your favorites.</p></div></header><section class="workbench"><p>Anonymous play is free. Google sign-in is optional for likes and reports; your account email stays private in authentication, username is public, and votes are saved. Choose a made-up username, not your name or contact details. Only sign in if you have permission to use this test. ${releaseMode?'One shot per challenge; AI generation is available only while the public pilot is open.':'AI generation requires separate approval.'} <a href="privacy.html">Privacy and test terms</a>.</p></section><section class="arcade-section"><div class="arcade-heading"><h2>${releaseMode?'REVIEWED GAMES':'REVIEWED STARTER GAMES'}</h2></div><div class="arcade-grid">${rows.map(arcadeCabinet).join('')||'<p>No starter games are available.</p>'}</div></section><section class="arcade-section"><div class="arcade-heading"><h2>★ ${releaseMode?'LEADERBOARD':'STARTER LEADERBOARD'}</h2></div><div class="leaderboard">${rows.map((p,i)=>`<div class="leader-row"><span class="rank">${i+1}</span><button class="leader-project" data-open="${esc(p.id)}"><strong>${esc(p.title)}</strong></button>${likeButton(p)}</div>`).join('')}</div><p class="muted">Real likes. Starter games are not ranked daily submissions. Reports can be reviewed or removed by the operator.</p></section></div>`;
+  return `<div class="arcade-page"><header class="arcade-banner"><div class="arcade-brand"><h1>${releaseMode?'EXPLORE':'FRIENDS BETA'}</h1><p>Play reviewed creations and starter games. Vote for your favorites.</p></div></header><section class="workbench"><p>Anonymous play is free. Google sign-in is optional for likes and reports; your account email stays private in authentication, username is public, and votes are saved. Choose a made-up username, not your name or contact details. Only sign in if you are eligible and have any required guardian permission. ${releaseMode?'One shot per challenge; Daily creation is available to eligible US players, subject to shared free capacity.':'AI generation requires separate approval.'} <a href="privacy.html">Privacy and terms</a>.</p></section><section class="arcade-section"><div class="arcade-heading"><h2>${releaseMode?'REVIEWED GAMES':'REVIEWED STARTER GAMES'}</h2></div><div class="arcade-grid">${rows.map(arcadeCabinet).join('')||'<p>No starter games are available.</p>'}</div></section><section class="arcade-section"><div class="arcade-heading"><h2>★ ${releaseMode?'LEADERBOARD':'STARTER LEADERBOARD'}</h2></div><div class="leaderboard">${rows.map((p,i)=>`<div class="leader-row"><span class="rank">${i+1}</span><button class="leader-project" data-open="${esc(p.id)}"><strong>${esc(p.title)}</strong></button>${likeButton(p)}</div>`).join('')}</div><p class="muted">Real likes. Starter games are not ranked daily submissions. Reports can be reviewed or removed by the operator.</p></section></div>`;
 }
 function explore(){
   if(friendsBeta||releaseMode)return friendsExplore();
@@ -330,6 +332,7 @@ document.addEventListener('click',async e=>{
   if(b.hasAttribute('data-edit-account')){openAccountEditor();return;}
   if(b.hasAttribute('data-close'))closeModal();
   else if(b.hasAttribute('data-confirm-generate')){if(state.challenge?.publicRelease){const v=dc.querySelector('#release-eligibility')?.value;if(!v){toast('Choose the option that applies to you.');return;}rememberReleaseEligibility(v);if(!eligibleBand(v)){toast('You can play reviewed games without creating.');closeModal();return;}}closeModal();state.loading=true;await render();try{await api.generate({challengeId:state.challenge.id,prompt:state.prompt,consent:state.challenge.publicRelease?RELEASE_CONSENT:state.challenge.privateBeta?BETA_CONSENT:undefined,eligibility:state.challenge.publicRelease?releaseEligibility:undefined});beep(780,.16);toast(live?'Your verified AI project is ready.':'Your demo project is ready.')}finally{state.loading=false;await render()}}
+  else if(b.hasAttribute('data-next-day')){if(Date.now()<Date.parse(state.challenge?.deadline||0))return;await startGame({skipRecovery:true});}
   else if(b.hasAttribute('data-retry')){await startGame();}
   else if(b.hasAttribute('data-real-signout')){
     b.disabled=true;
@@ -366,20 +369,21 @@ document.addEventListener('click',async e=>{
 }catch(err){toast(err.message||'Something went wrong.')}});
 window.addEventListener('resize',()=>{fitPromptWordmark(app);fitArcadeTitles(app)});
 window.addEventListener('hashchange',()=>{closeModal();render().then(()=>{window.scrollTo(0,0);app.focus({preventScroll:true})})});
-async function startGame(){
+async function startGame({skipRecovery=false}={}){
   try{
     if(live){
       if(!realAuth)throw Error('Account service is not configured.');
       api=createLiveService({...GAME_CONFIG,auth:realAuth,friendsBeta,releaseMode});
       generationReady=(await api.readiness()).generationEnabled;
     }
-    state.challenge=await api.getChallenge();
+    const previous=state.challenge?.id;state.challenge=await api.getChallenge({skipRecovery});
+    if(previous&&previous!==state.challenge?.id){state.attempt=null;state.started=false;state.prompt='';}
     if(privateTest&&state.challenge?.privateBeta&&state.prompt===STAGING_TEST_PROMPT)state.prompt='';
     if(live&&state.challenge&&typeof state.challenge.generationEnabled==='boolean')generationReady=state.challenge.generationEnabled;
     if(state.challenge)await api.recoverAttempt(state.challenge.id);
     await render();
   }catch(err){app.innerHTML=shell('Game unavailable','<p>'+esc(err.message)+'</p><button class="button outline" data-retry>Retry</button>');}
 }
-if(live){document.querySelector('.site-footer span:last-child').textContent=releaseMode?'PUBLIC PILOT':friendsBeta?'FRIENDS BETA':privateTest?'PRIVATE STAGING TEST':'LIVE STAGING';await initializeAuth();}
+if(live){document.querySelector('.site-footer span:last-child').textContent=releaseMode?'DAILY CHALLENGE':friendsBeta?'FRIENDS BETA':privateTest?'PRIVATE STAGING TEST':'LIVE STAGING';await initializeAuth();}
 await startGame();
 if(!live)void initializeAuth();
