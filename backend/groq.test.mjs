@@ -140,3 +140,32 @@ test('private Groq test denies guests, unrelated users, suspended users, arbitra
     assert.equal(calls,0);assert.equal(reserves,0);
   }finally{globalThis.fetch=original;}
 });
+test('creative beta requires separate flag, explicit consent and approved vocabulary, then sends only screened prompt',async()=>{
+  const original=globalThis.fetch;let calls=0,reserves=0;
+  const {BETA_CHALLENGE,BETA_CONSENT}=await import('../src/staging-test.js');
+  const sample='Create a pastel memory card matching puzzle with a timer, score, restart and large buttons.';
+  const result='<html><button>Start</button><script>let score=0;</script></html>';
+  const bound={...env,INFERENCE_CALLBACK_SECRET:undefined,GROQ_PRIVATE_BETA_ENABLED:'true',HTML_BUCKET:{put:async()=>({})}};
+  const request=(prompt,consent,token='user-token')=>new Request('https://api.example/generate',{method:'POST',headers:{Origin:'https://game.example','CF-Connecting-IP':'192.0.2.1',Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({challengeId:cid,prompt,consent})});
+  globalThis.fetch=async(url,options)=>{
+    const u=new URL(url),data=options.body?JSON.parse(options.body):null;
+    if(u.hostname==='api.groq.com'){calls++;assert.match(data.messages[1].content,/chosen genre/);assert.ok(data.messages[1].content.endsWith(sample));return json({...good,choices:[{finish_reason:'stop',message:{content:result}}]});}
+    if(u.pathname==='/auth/v1/user')return json({id:options.headers.Authorization==='Bearer user-token'?user:id});
+    if(u.pathname==='/rest/v1/rpc/current_challenge')return json([{id:cid,prompt_limit:700}]);
+    if(u.pathname==='/rest/v1/challenges')return json([{...BETA_CHALLENGE,model_configs:config}]);
+    if(u.pathname==='/rest/v1/account_controls')return json([{account_status:'active'}]);
+    if(u.pathname==='/rest/v1/rpc/reserve_groq_attempt'){reserves++;return json({attempt:{id,challenge_id:cid,status:'generating'},dispatch_before:new Date(Date.now()+15000).toISOString()});}
+    if(u.pathname==='/rest/v1/rpc/finish_groq_usage')return json({state:'success'});
+    if(u.pathname==='/rest/v1/rpc/finish_generation')return json({id,challenge_id:cid,status:'completed'});
+    throw Error(url);
+  };
+  try{
+    assert.equal((await worker.fetch(request(sample,BETA_CONSENT),{...bound,GROQ_PRIVATE_BETA_ENABLED:'false'})).status,503);
+    assert.equal((await worker.fetch(request(sample,undefined),bound)).status,400);
+    assert.equal((await worker.fetch(request('build a game for John',BETA_CONSENT),bound)).status,400);
+    assert.equal((await worker.fetch(request(sample,BETA_CONSENT,'other'),bound)).status,403);
+    assert.equal(reserves,0);assert.equal(calls,0);
+    assert.equal((await worker.fetch(request(sample,BETA_CONSENT),bound)).status,201);
+    assert.equal(reserves,1);assert.equal(calls,1);
+  }finally{globalThis.fetch=original;}
+});

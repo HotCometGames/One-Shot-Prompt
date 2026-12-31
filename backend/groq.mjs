@@ -8,10 +8,10 @@ const SYSTEM_PROMPT_VERSION='html-v1';
 const SYSTEM_PROMPT='Generate one compact original self-contained HTML5 document with inline CSS and JavaScript. Follow the challenge and player prompt. No external resources, network requests, credentials, forms for collecting personal data, or Markdown. Return only valid HTML, including opening and closing html tags.';
 const bounded=(raw,min,max)=>/^\d+$/.test(String(raw||''))&&Number(raw)>=min&&Number(raw)<=max?Number(raw):0;
 export function groqLimits(env){
-  const dailyRequests=bounded(env.GROQ_DAILY_REQUEST_LIMIT,1,40);
-  const dailyTokens=bounded(env.GROQ_DAILY_TOKEN_LIMIT,1,160000);
-  const windowRequests=bounded(env.GROQ_WINDOW_REQUEST_LIMIT,1,6);
-  const windowTokens=bounded(env.GROQ_WINDOW_TOKEN_LIMIT,1,7000);
+  const dailyRequests=bounded(env.GROQ_DAILY_REQUEST_LIMIT,1,10);
+  const dailyTokens=bounded(env.GROQ_DAILY_TOKEN_LIMIT,1,40000);
+  const windowRequests=bounded(env.GROQ_WINDOW_REQUEST_LIMIT,1,4);
+  const windowTokens=bounded(env.GROQ_WINDOW_TOKEN_LIMIT,1,6500);
   if(!dailyRequests||!dailyTokens||!windowRequests||!windowTokens)return null;
   return {dailyRequests,dailyTokens,windowRequests,windowTokens};
 }
@@ -23,7 +23,7 @@ export function groqTestWindow(env,now=Date.now()){
     &&Number.isFinite(end)&&end>now&&end-now<=3600000;
 }
 export function groqReady(env){
-  return groqTestWindow(env)&&baseGenerationReady(env)&&dailyCap(env)<=40&&env.GROQ_ENABLED==='true'
+  return groqTestWindow(env)&&baseGenerationReady(env)&&dailyCap(env)<=10&&env.GROQ_ENABLED==='true'
     &&env.GROQ_FREE_PLAN_CONFIRMED==='true'&&typeof env.GROQ_API_KEY==='string'&&env.GROQ_API_KEY.length>=20&&!!groqLimits(env);
 }
 export function eligibleGroqConfig(config){

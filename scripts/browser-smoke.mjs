@@ -1,4 +1,4 @@
-import {STAGING_TEST_PROMPT} from '../src/staging-test.js';
+import {STAGING_TEST_PROMPT,BETA_CONSENT} from '../src/staging-test.js';
 // Optional browser-level smoke test. Requires Playwright and Chromium.
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
@@ -186,11 +186,11 @@ try{
       let out;
       switch(u.pathname){
         case '/health':out={generationEnabled:false};break;
-        case '/challenge':out=authorized?{id:cid,number:1,title:'Private test challenge',description:'Build something tiny',promptLimit:700,provider:'groq',model:'openai/gpt-oss-120b',generationEnabled:true,startsAt:'2026-12-29T00:00:00Z',endsAt:'2099-12-30T00:00:00Z'}:null;break;
+        case '/challenge':out=authorized?{id:cid,number:1,privateBeta:true,title:'Private creative beta v1',description:'Build something tiny',promptLimit:700,provider:'groq',model:'openai/gpt-oss-120b',generationEnabled:true,startsAt:'2026-12-29T00:00:00Z',endsAt:'2099-12-30T00:00:00Z'}:null;break;
         case '/session':out={id:'test-user',username:'staging_tester'};break;
         case '/projects':out=[];break;
         case '/attempt':assert.ok(authorized);out=testComplete?{id:cid,challengeId:cid,status:'completed',claimed:true,title:testDraft?'Tiny game':'',description:testDraft?'Private draft':'',tags:[]}:null;break;
-        case '/generate':assert.ok(authorized);assert.equal(data.prompt,STAGING_TEST_PROMPT);testProviderCalls++;testComplete=true;out={provider:'groq',attempt:{id:cid,challengeId:cid,status:'completed'}};break;
+        case '/generate':assert.ok(authorized);assert.equal(data.prompt,'Create a pastel memory card matching puzzle with a timer, score and restart.');assert.equal(data.consent,BETA_CONSENT);testProviderCalls++;testComplete=true;out={provider:'groq',attempt:{id:cid,challengeId:cid,status:'completed'}};break;
         case '/attempt/preview':assert.ok(authorized);out={html:'<html><body>Private test output</body></html>'};break;
         case '/draft':assert.ok(authorized);testDraft=true;out={id:cid,challengeId:cid,status:'completed',claimed:true,title:data.title,description:data.description,tags:[]};break;
         default:throw Error('Unexpected private browser route '+u.pathname);
@@ -208,11 +208,10 @@ try{
     testIdentity='tester';
     await stagingPage.getByRole('button',{name:'Refresh access'}).click();
     await stagingPage.getByRole('button',{name:'START PROMPT'}).click();
-    assert.equal(await stagingPage.locator('#prompt').inputValue(),STAGING_TEST_PROMPT);
-    assert.equal(await stagingPage.locator('#prompt').getAttribute('readonly'),'');
-    await stagingPage.getByText('Fixed sample only. Groq receives this non-personal prompt, not your account details.').waitFor();
+    assert.equal(await stagingPage.locator('#prompt').getAttribute('readonly'),null);
+    await stagingPage.locator('#prompt').fill('Create a pastel memory card matching puzzle with a timer, score and restart.');
     await stagingPage.getByRole('button',{name:'Send prompt'}).click();
-    await stagingPage.getByRole('button',{name:'Take my shot'}).click();
+    await stagingPage.getByRole('button',{name:'I agree to send my prompt to Groq & take my shot'}).click();
     await stagingPage.getByText('Verified AI-generated result · Private staging test, not a public entry.').waitFor();
     assert.equal(await stagingPage.locator('iframe.preview').getAttribute('sandbox'),'allow-scripts');
     await stagingPage.locator('[name="title"]').fill('Tiny game');

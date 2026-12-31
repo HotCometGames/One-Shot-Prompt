@@ -150,11 +150,11 @@ Staging Worker configuration (public values except the actual secret):
 | `GROQ_ENABLED` | `true` only after approval and setup | Off by default |
 | `GROQ_FREE_PLAN_CONFIRMED` | `true` only after eligible administrator verifies free plan | Otherwise fail closed |
 | `GROQ_API_KEY` | private Worker Secret only | Never in source or browser |
-| `DAILY_GENERATION_LIMIT` | 10 | 40 when using Groq |
-| `GROQ_DAILY_REQUEST_LIMIT` | 10 | 40 per rolling 24h + 2m |
-| `GROQ_DAILY_TOKEN_LIMIT` | 40,000 | 160,000 reserved tokens per rolling 24h + 2m |
-| `GROQ_WINDOW_REQUEST_LIMIT` | 4 | 6 per rolling 2 minutes |
-| `GROQ_WINDOW_TOKEN_LIMIT` | 6,500 | 7,000 reserved tokens per rolling 2 minutes |
+| `DAILY_GENERATION_LIMIT` | 10 | 10 when using Groq |
+| `GROQ_DAILY_REQUEST_LIMIT` | 10 | 10 per rolling 24h + 2m |
+| `GROQ_DAILY_TOKEN_LIMIT` | 40,000 | 40,000 reserved tokens per rolling 24h + 2m |
+| `GROQ_WINDOW_REQUEST_LIMIT` | 4 | 4 per rolling 2 minutes |
+| `GROQ_WINDOW_TOKEN_LIMIT` | 6,500 | 6,500 reserved tokens per rolling 2 minutes |
 
 For an approved Groq challenge, set `model_configs.provider='groq'`,
 `model_name='openai/gpt-oss-120b'` only for the restricted test,
@@ -286,3 +286,53 @@ the allowlist/challenge/expiry bindings, revoke the test key if no longer
 needed, and cancel the scheduled challenge if still active. Preserve budget
 ledger; follow the existing private-object cleanup policy. Never leave a
 public Groq test enabled or activate production.
+
+### Restricted creative beta v1 (generation stays OFF by default)
+
+The separate `GROQ_PRIVATE_BETA_ENABLED=false` deployment setting is required
+in addition to the existing disabled generation/free-plan flags. Never turn
+it on merely because the prior fixed-sample test was authorized. The verified
+adult Groq account administrator must explicitly approve this expanded test,
+including relevant notices/consents; the designated end user independently
+confirms transmission at the prompt confirmation screen. Continue to use the
+exact verified active tester UUID, one pinned challenge UUID, and expiry
+within 60 minutes. No guests, other accounts, public release or publication.
+
+For a new private challenge, use the previously reviewed seed with title
+`Private creative beta v1` and description `Design an original playable browser game.`
+Only that immutable title activates the new quality context, and only with the
+new flag enabled. Do not update the existing released challenge or attempt.
+Use 600 maximum input characters, 3000 or at most 4000 completion tokens
+subject to total reserved token bound <=6500, HTML byte cap 32768, 30s timeout,
+and the existing Groq 120b pinned config. Application caps now reject any
+configuration exceeding 4 requests/2 minutes, 10 requests/24h+2m,
+6500 reserved tokens/2 minutes, or 40000 reserved tokens/24h+2m.
+The historical SQL quota ledger is unchanged and not reset.
+
+The textarea accepts custom game descriptions made from a broad common game
+vocabulary (arcade, physics, puzzle, maze, platformer, racing, visual style,
+controls, difficulty), not arbitrary unrestricted text. The Worker checks
+the vocabulary, length, punctuation and number limits, and rejects missing
+explicit consent before rate limiting/reservation/provider calls. Unknown
+names, URLs, email addresses, code and unsupported words are rejected; this
+is deliberately conservative and can reject legitimate ideas. It is not
+proof that PII, abuse, or coded meaning can never appear. Do not enter personal
+details. Do not expand to unrestricted text without a reviewed moderation
+and privacy architecture independent of the provider. Provider context is
+fixed, user prompt excludes account metadata. The initial beta does not send
+credentials, user identity or saved draft metadata. Output screening blocks
+common network/storage/communication/embedding/input capabilities and obvious
+unsafe content, but is not proof of safety or playability; isolated sandbox,
+CSP, content storage and private result restrictions still apply.
+
+Quality changes are scoped to the new test challenge: responsive visuals,
+actual goals/state transitions, instructions, progress/feedback, appropriate
+controls and restart. No model fallback or extra inference calls. Test
+multiple distinct game types, inspect actual controls and win/lose/reset
+behaviors, and record result length, latency, token usage and quality issues
+without personal data. The local deterministic mock tests exercise memory
+matching, maze win state and arcade scoring and restart at mobile and desktop
+widths. They prove preview mechanics, not real Groq quality. Real comparative
+tests still require explicit authorization, one attempt per separately
+scheduled challenge, and the adult administrator's approval. Disable the
+expanded-beta and generation flags/remove allowlist when done.

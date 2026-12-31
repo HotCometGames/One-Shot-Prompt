@@ -1,6 +1,25 @@
+// backend/beta-output.mjs
+function screenBetaOutput(html) {
+  if (typeof html !== "string" || !/<script(?:\s|>)/i.test(html) || !/<(?:canvas|button|div|svg)(?:\s|>)/i.test(html)) throw Error("Interactive game markup required.");
+  if (/<(?:iframe|frame|object|embed|form|input|textarea|link|base|video|audio|a|meta\b[^>]*http-equiv)\b/i.test(html) || /\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|sendBeacon|postMessage|importScripts|serviceWorker|localStorage|sessionStorage|indexedDB|document\.cookie|window\.open|eval|Function)\s*(?:\(|\.|\[|=)/i.test(html) || /\b(?:href|src|srcset|action)\s*=|\b(?:location|navigator)\s*(?:\.|\[|=)/i.test(html) || /https?:\/\/|javascript:|data:text\/html|@import/i.test(html)) throw Error("External or sensitive capabilities are prohibited.");
+  if (/\b(?:pornography|sexual assault|suicide|self harm|racial slur|credit card number|password|social security number)\b/i.test(html)) throw Error("Inappropriate content detected.");
+  return html;
+}
+
 // src/staging-test.js
 var STAGING_TEST_PROMPT = "Build a single-screen arcade game where a neon spaceship dodges falling asteroids. Include arrow-key and touch controls, a score, and a restart button.";
 var STAGING_TEST_CHALLENGE = Object.freeze({ title: "Private staging test", description: "Build a small self-contained interactive game." });
+var BETA_CONSENT = "game-prompt-v1";
+var BETA_MAX = 600;
+var BETA_CHALLENGE = Object.freeze({ title: "Private creative beta v1", description: "Design an original playable browser challenge. Prioritize polished feedback, readable responsive visuals, clear goals, real state changes, difficulty progression where appropriate, keyboard and touch controls where appropriate, restart and intuitive instructions. Match the chosen genre; do not force an arcade format. Use elapsed time for motion and robust bounds and collision logic where applicable. Use CSS, canvas and geometric art; no external resources. Deliver a complete playable experience, not a static mockup." });
+var words = new Set(`a an the and or with without to of in on at for from by is it its as into over under around through between after before until when while that this each every all some many more less only can should must have has make build create design add include use show display let player players you your game games arcade puzzle platformer runner racing race rhythm memory maze match matching strategy simulation sandbox adventure exploration clicker idle builder physics pinball pong breakout snake tetris solitaire card board chess checkers word number math logic trivia quiz tower defense tower stacking stacking blocks block tiles tile grid cells cell row rows column columns line lines shape shapes square squares circle circles triangle triangles stars star gems gem crystals crystal coins coin points point score scores high best timer time timed countdown round rounds level levels stage stages goal goals objective objectives win winning lose losing loss success fail failure restart reset retry replay start pause resume stop finish end ending screen menu instructions tutorial help controls control arrow arrows key keys keyboard touch tap swipe drag drop click mouse pointer button buttons mobile desktop responsive portrait landscape single multi scrolling side top down view perspective camera neon retro pixel art minimalist minimal colorful colourful pastel dark light bright glowing glow gradient gradients smooth simple clean polished modern vintage cozy cute abstract space spaceship ship rocket rockets planets planet asteroid asteroids falling fall dodge dodges dodging avoid avoids move moves moving movement left right up down jump jumps jumping double dash dashes run runs running speed fast slow faster slower acceleration gravity bounce bounces bouncing collision collisions wall walls floor ground ceiling obstacle obstacles target targets hit hits catch catches collect collects collecting pickup pickups power powerups bonus bonuses combo combos enemy enemies monster monsters robot robots animal animals cat cats dog dogs bird birds fish water ocean forest jungle desert mountain mountains snow ice city village castle garden farm cave caves island islands sky cloud clouds rain wind storm sun moon night day color colors colour colours red blue green yellow purple orange pink white black cyan gold silver brown gray grey teal rainbow random randomized procedural increasing increase decreases decreasing difficult difficulty easy normal hard expert challenge challenging endless infinite limited lives life health hearts energy fuel stamina stamina meter bar bars progress progressions progression upgrade upgrades unlock unlocks unlockable inventory items item resource resources trade shop shops place placing build builds building rotate rotates rotation turn turns turnbased solve solves arrange arranging match matches merge merging connect connects draw drawing fill fills clear clears complete completed path paths route routes navigate navigation explore reach escape switch switches lever levers door doors key keys lock locks open opens closed push pulls pull launch launches throw throws aim aims ball balls paddle paddles bricks brick stack stacks balance balancing physics elastic spring springs friction momentum direction directions auto automatic manually manual hold release press presses drag draggable tap taps swipes moveable movable visible feedback sound silent mute music notes beat beats rhythm tempo timing timed animation animations animated particles particle trail trails effect effects flash flashes vibration visual visuals graphics background foreground border outline label labels text icons icon font fonts accessible accessibility contrast readable large small tiny big medium dynamic static perfect precise precision smooth responsive animation motion survival survive wave waves waves tutorial beginning beginning center centered centre upper lower uppermost bottom top above below leftmost rightmost first second third next previous new different unique original basic advanced useful fun satisfying satisfying rewarding rewards reward challenge mode modes options option settings customize custom variation variations once twice three four five six seven eight nine ten zero one two hundred percent seconds minutes meters metres speedup slowdown difficulty progressively gradually automatically progressively balanced fair avoidable obstacles opponent opponents ai computer local multiplayer cooperative coop versus competitive duel two solo player player1 player2 random seed pattern patterns sequence sequences pairs pair order ordered hidden reveal reveals visible visible shuffled shuffle flip flips flipping card cards deck decks deal deals match matched unmatched wrong correct answer answers question questions logic logical arithmetic addition subtraction multiply divide multiplication division fractions equations counting count numbers digit digits symbol symbols letters letter alphabet vocabulary spelling guess guesses guessing word words wordle hangman crossword spelling clues clue hints hint categories category emoji emojis icon icons animals fruits fruit vegetables food drinks sports soccer football basketball hockey tennis golf bowling baseball volleyball skate skating surf surfing swim swimming boat boats car cars truck trucks train trains bicycle bike bikes racing track tracks lap laps checkpoint checkpoints finishline timer stopwatch scorecard leaderboard leaderboard local-only no ads original harmless family friendly enjoyable peaceful calm relaxing hectic action actions reaction reflex reflexes reaction time rhythm beat musical instrument instruments piano drum drums synth synthwave electronic arcade beep beeps beep-only sound effects optional mute`.split(/\s+/));
+function validateBetaPrompt(value) {
+  if (typeof value !== "string" || value.trim().length < 12 || value.length > BETA_MAX) throw Error("Describe your game in 12\u2013600 characters.");
+  if (!/^[a-zA-Z0-9 ,.!?;:'()\-\n]+$/.test(value) || /\d{4,}/.test(value) || (value.match(/\d/g) || []).length > 6) throw Error("Use ordinary game-description words and short numbers only; no personal details, links or code.");
+  const tokens = value.toLowerCase().match(/[a-z]+|\d+/g) || [];
+  if (tokens.some((t) => !/^\d{1,3}$/.test(t) && !words.has(t))) throw Error("This restricted beta supports common game vocabulary only. Rephrase using game mechanics, controls, setting, colors and difficulty; never include personal details.");
+  return value.trim();
+}
 
 // src/username.js
 var USERNAME_RULES = "3\u201320 letters, numbers, or underscores. Usernames are case-insensitive.";
@@ -105,10 +124,10 @@ var SYSTEM_PROMPT_VERSION = "html-v1";
 var SYSTEM_PROMPT = "Generate one compact original self-contained HTML5 document with inline CSS and JavaScript. Follow the challenge and player prompt. No external resources, network requests, credentials, forms for collecting personal data, or Markdown. Return only valid HTML, including opening and closing html tags.";
 var bounded = (raw, min, max) => /^\d+$/.test(String(raw || "")) && Number(raw) >= min && Number(raw) <= max ? Number(raw) : 0;
 function groqLimits(env) {
-  const dailyRequests = bounded(env.GROQ_DAILY_REQUEST_LIMIT, 1, 40);
-  const dailyTokens = bounded(env.GROQ_DAILY_TOKEN_LIMIT, 1, 16e4);
-  const windowRequests = bounded(env.GROQ_WINDOW_REQUEST_LIMIT, 1, 6);
-  const windowTokens = bounded(env.GROQ_WINDOW_TOKEN_LIMIT, 1, 7e3);
+  const dailyRequests = bounded(env.GROQ_DAILY_REQUEST_LIMIT, 1, 10);
+  const dailyTokens = bounded(env.GROQ_DAILY_TOKEN_LIMIT, 1, 4e4);
+  const windowRequests = bounded(env.GROQ_WINDOW_REQUEST_LIMIT, 1, 4);
+  const windowTokens = bounded(env.GROQ_WINDOW_TOKEN_LIMIT, 1, 6500);
   if (!dailyRequests || !dailyTokens || !windowRequests || !windowTokens) return null;
   return { dailyRequests, dailyTokens, windowRequests, windowTokens };
 }
@@ -118,7 +137,7 @@ function groqTestWindow(env, now = Date.now()) {
   return uuid.test(env.GROQ_TESTER_USER_ID || "") && uuid.test(env.GROQ_TEST_CHALLENGE_ID || "") && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(env.GROQ_TEST_EXPIRES_AT || "") && Number.isFinite(end) && end > now && end - now <= 36e5;
 }
 function groqReady(env) {
-  return groqTestWindow(env) && baseGenerationReady(env) && dailyCap(env) <= 40 && env.GROQ_ENABLED === "true" && env.GROQ_FREE_PLAN_CONFIRMED === "true" && typeof env.GROQ_API_KEY === "string" && env.GROQ_API_KEY.length >= 20 && !!groqLimits(env);
+  return groqTestWindow(env) && baseGenerationReady(env) && dailyCap(env) <= 10 && env.GROQ_ENABLED === "true" && env.GROQ_FREE_PLAN_CONFIRMED === "true" && typeof env.GROQ_API_KEY === "string" && env.GROQ_API_KEY.length >= 20 && !!groqLimits(env);
 }
 function eligibleGroqConfig(config) {
   return config?.provider === "groq" && models.has(config.model_name) && config.model_revision === "provider-managed" && config.system_prompt_version === SYSTEM_PROMPT_VERSION && bounded(config.max_output_tokens, 1, 4e3) > 0 && bounded(config.max_html_bytes, 1, 32768) > 0 && bounded(config.max_generation_seconds, 1, 60) > 0;
@@ -407,6 +426,7 @@ async function handle(request, env) {
     const [account] = await db.rows("account_controls", { select: "account_status", user_id: "eq." + user, limit: "1" });
     return account?.account_status === "active";
   };
+  const betaEnabled = (model) => env.GROQ_PRIVATE_BETA_ENABLED === "true" && model?.title === BETA_CHALLENGE.title;
   const requireGroqTester = async (challengeId) => {
     if (!await stagingTester(challengeId)) bad(403, "This private staging test is not available to this account.");
   };
@@ -427,7 +447,7 @@ async function handle(request, env) {
     if (!c) return json(null);
     const daily = await dailyModel(db, c.id), config = daily?.model_configs;
     if (config?.provider === "groq" && !await stagingTester(c.id)) return json(null);
-    return json({ id: c.id, number: c.challenge_number, title: c.title, description: c.description, startsAt: c.starts_at, endsAt: c.ends_at, votingEndsAt: c.voting_ends_at, promptLimit: c.prompt_limit, provider: config?.provider ?? null, model: config?.model_name ?? null, generationEnabled: Boolean(pinnedReady(env, config)) });
+    return json({ id: c.id, number: c.challenge_number, title: c.title, description: c.description, startsAt: c.starts_at, endsAt: c.ends_at, votingEndsAt: c.voting_ends_at, promptLimit: c.prompt_limit, provider: config?.provider ?? null, model: config?.model_name ?? null, generationEnabled: Boolean(pinnedReady(env, config) && !(daily?.title === BETA_CHALLENGE.title && !betaEnabled(daily))), ...config?.provider === "groq" && betaEnabled(daily) ? { privateBeta: true } : {} });
   }
   if (method === "GET" && path === "/session") {
     if (!user) return json(null);
@@ -453,8 +473,16 @@ async function handle(request, env) {
     const model = await dailyModel(db, challengeId), config = model?.model_configs;
     if (!pinnedReady(env, config)) bad(503, "The pinned daily model is not configured. No attempt consumed.");
     if (config.provider === "groq") {
+      if (model.title === BETA_CHALLENGE.title && !betaEnabled(model)) bad(503, "Private creative beta is disabled.");
       await requireGroqTester(challengeId);
-      if (data.prompt !== STAGING_TEST_PROMPT) bad(400, "Only the provided sample prompt is permitted in this staging test. No attempt consumed.");
+      if (betaEnabled(model)) {
+        if (data.consent !== BETA_CONSENT) bad(400, "Confirm the provider notice before generating. No attempt consumed.");
+        try {
+          validateBetaPrompt(data.prompt);
+        } catch (err) {
+          bad(400, err.message + " No attempt consumed.");
+        }
+      } else if (data.prompt !== STAGING_TEST_PROMPT) bad(400, "Only the provided sample prompt is permitted in this staging test. No attempt consumed.");
     }
     await limit(request, env, "generation");
     const args = await identity(), hash = await sha256(data.prompt);
@@ -468,7 +496,7 @@ async function handle(request, env) {
     const limits = groqLimits(env);
     let prepared;
     try {
-      prepared = groqPrompt(STAGING_TEST_CHALLENGE, STAGING_TEST_PROMPT, config, limits);
+      prepared = groqPrompt(betaEnabled(model) ? BETA_CHALLENGE : STAGING_TEST_CHALLENGE, betaEnabled(model) ? validateBetaPrompt(data.prompt) : STAGING_TEST_PROMPT, config, limits);
     } catch {
       bad(400, "The prompt exceeds the configured free-tier token budget. No attempt consumed.");
     }
@@ -490,7 +518,7 @@ async function handle(request, env) {
     }
     try {
       if (result.duration > config.max_generation_seconds) bad(422, "Generation exceeded time limit.");
-      Object.assign(finish, await verifiedStorage(env, attempt.id, result.html, config.max_html_bytes));
+      Object.assign(finish, await verifiedStorage(env, attempt.id, betaEnabled(model) ? screenBetaOutput(result.html) : result.html, config.max_html_bytes));
     } catch (err) {
       await db.rpc("finish_generation", finish);
       throw err;

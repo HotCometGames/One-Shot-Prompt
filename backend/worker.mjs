@@ -1,4 +1,5 @@
-import {STAGING_TEST_PROMPT,STAGING_TEST_CHALLENGE} from '../src/staging-test.js';
+import {screenBetaOutput} from './beta-output.mjs';
+import {STAGING_TEST_PROMPT,STAGING_TEST_CHALLENGE,BETA_CONSENT,BETA_CHALLENGE,validateBetaPrompt} from '../src/staging-test.js';
 import {normalizeUsername} from '../src/username.js';
 import {withHtmlStorage} from './html-storage.mjs';
 import { enabled as hfReady, issueTicket, readTicket, authorizedProvider, verifyHtml, PREVIEW_CSP, dailyCap } from './inference.mjs';
@@ -176,6 +177,7 @@ async function handle(request,env) {
     const [account]=await db.rows('account_controls',{select:'account_status',user_id:'eq.'+user,limit:'1'});
     return account?.account_status==='active';
   };
+  const betaEnabled=model=>env.GROQ_PRIVATE_BETA_ENABLED==='true'&&model?.title===BETA_CHALLENGE.title;
   const requireGroqTester=async challengeId=>{
     if(!await stagingTester(challengeId))bad(403,'This private staging test is not available to this account.');
   };
@@ -196,7 +198,7 @@ async function handle(request,env) {
     if(!c)return json(null);
     const daily=await dailyModel(db,c.id),config=daily?.model_configs;
     if(config?.provider==='groq'&&!await stagingTester(c.id))return json(null);
-    return json({id:c.id,number:c.challenge_number,title:c.title,description:c.description,startsAt:c.starts_at,endsAt:c.ends_at,votingEndsAt:c.voting_ends_at,promptLimit:c.prompt_limit,provider:config?.provider??null,model:config?.model_name??null,generationEnabled:Boolean(pinnedReady(env,config))});
+    return json({id:c.id,number:c.challenge_number,title:c.title,description:c.description,startsAt:c.starts_at,endsAt:c.ends_at,votingEndsAt:c.voting_ends_at,promptLimit:c.prompt_limit,provider:config?.provider??null,model:config?.model_name??null,generationEnabled:Boolean(pinnedReady(env,config)&&!(daily?.title===BETA_CHALLENGE.title&&!betaEnabled(daily))),...(config?.provider==='groq'&&betaEnabled(daily)?{privateBeta:true}:{} )});
   }
   if(method==='GET'&&path==='/session') {
     if(!user)return json(null);
@@ -221,8 +223,12 @@ async function handle(request,env) {
     const model=await dailyModel(db,challengeId),config=model?.model_configs;
     if(!pinnedReady(env,config))bad(503,'The pinned daily model is not configured. No attempt consumed.');
     if(config.provider==='groq'){
+      if(model.title===BETA_CHALLENGE.title&&!betaEnabled(model))bad(503,'Private creative beta is disabled.');
       await requireGroqTester(challengeId);
-      if(data.prompt!==STAGING_TEST_PROMPT)bad(400,'Only the provided sample prompt is permitted in this staging test. No attempt consumed.');
+      if(betaEnabled(model)){
+        if(data.consent!==BETA_CONSENT)bad(400,'Confirm the provider notice before generating. No attempt consumed.');
+        try{validateBetaPrompt(data.prompt)}catch(err){bad(400,err.message+' No attempt consumed.');}
+      }else if(data.prompt!==STAGING_TEST_PROMPT)bad(400,'Only the provided sample prompt is permitted in this staging test. No attempt consumed.');
     }
     await limit(request,env,'generation');
     const args=await identity(),hash=await sha256(data.prompt);
@@ -234,7 +240,7 @@ async function handle(request,env) {
     if(config.provider!=='groq')bad(503,'The pinned daily model is unavailable. No attempt consumed.');
     if(!args.p_user||args.p_guest)bad(403,'Private staging test only.');
     const limits=groqLimits(env);
-    let prepared;try{prepared=groqPrompt(STAGING_TEST_CHALLENGE,STAGING_TEST_PROMPT,config,limits)}catch{bad(400,'The prompt exceeds the configured free-tier token budget. No attempt consumed.');}
+    let prepared;try{prepared=groqPrompt(betaEnabled(model)?BETA_CHALLENGE:STAGING_TEST_CHALLENGE,betaEnabled(model)?validateBetaPrompt(data.prompt):STAGING_TEST_PROMPT,config,limits)}catch{bad(400,'The prompt exceeds the configured free-tier token budget. No attempt consumed.');}
     const {attempt,dispatch_before}=await db.rpc('reserve_groq_attempt',{...reserve,p_prompt_bound:prepared.promptBound,p_request_limit:limits.dailyRequests,p_daily_token_limit:limits.dailyTokens,p_window_request_limit:limits.windowRequests,p_window_token_limit:limits.windowTokens});
     // The database starts this attempt atomically with the budget reservation.
     // One external request only; no retries or cross-provider fallback.
@@ -251,7 +257,7 @@ async function handle(request,env) {
     }
     try{
       if(result.duration>config.max_generation_seconds)bad(422,'Generation exceeded time limit.');
-      Object.assign(finish,await verifiedStorage(env,attempt.id,result.html,config.max_html_bytes));
+      Object.assign(finish,await verifiedStorage(env,attempt.id,betaEnabled(model)?screenBetaOutput(result.html):result.html,config.max_html_bytes));
     }catch(err){await db.rpc('finish_generation',finish);throw err;}
     const completed=await db.rpc('finish_generation',finish);
     if(completed.status!=='completed')bad(409,'Generation could not be confirmed.');
