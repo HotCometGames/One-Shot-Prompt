@@ -1,9 +1,10 @@
 import {RELEASE_CONSENT,eligibleBand} from './release-consent.js';
+import {readEligibility,rememberEligibility,resetEligibility} from './eligibility-preference.js';
 import {STAGING_TEST_PROMPT,BETA_CONSENT,validateBetaPrompt} from './staging-test.js?v=daily-release-1';
 import {needsUsername,normalizeUsername,USERNAME_RULES} from './username.js';
 import { api as demoApi, rank, tagsFrom } from './services.js';
 import { GAME_CONFIG } from './game-config.js';
-import { createLiveService } from './live-services.js?v=reliability-1';
+import { createLiveService } from './live-services.js?v=eligibility-2';
 import { mountGoogleButton } from './google-signin.js';
 let api=demoApi;
 const friendsBeta=GAME_CONFIG.mode!=='live'&&new URL(location.href).searchParams.get('friends-beta')==='1';
@@ -20,8 +21,10 @@ const state={consent:null,challenge:null,session:null,attempt:null,projects:[],s
 let toastTimer;
 let realAuth=null, realAccount=null, authStatus='loading';
 let generationReady=false, signInRevision=0, releaseEligibility=null, pendingSignInReason=null;
-if(GAME_CONFIG.mode==='release')try{releaseEligibility=sessionStorage.getItem('one-shot-release-eligibility')}catch{}
-function rememberReleaseEligibility(v){releaseEligibility=eligibleBand(v)?v:'ineligible';try{sessionStorage.setItem('one-shot-release-eligibility',releaseEligibility)}catch{}}
+function refreshReleaseEligibility(){if(GAME_CONFIG.mode==='release')try{releaseEligibility=readEligibility(localStorage,sessionStorage)}catch{releaseEligibility=null;}return releaseEligibility;}
+refreshReleaseEligibility();
+function rememberReleaseEligibility(v){try{releaseEligibility=rememberEligibility(v,localStorage,sessionStorage)}catch{releaseEligibility=eligibleBand(v)?v:'ineligible';}}
+function clearReleaseEligibility(){try{resetEligibility(localStorage,sessionStorage)}catch{}releaseEligibility=null;}
 const returnKey='one-shot-prompt:oauth-return';
 function updateAccountButton(){
   const username=needsUsername(realAccount?.username)?null:realAccount.username;
@@ -109,7 +112,7 @@ function terminalArcadePanel(title,content,theme){
   openModal(`<div class="auth-marquee"><span id="terminal-dialog-title">${title}</span><button class="close" data-close aria-label="Close">×</button></div><div class="auth-bezel"><div class="auth-screen terminal-menu-screen">${content}</div></div><div class="auth-base" aria-hidden="true"><div class="arcade-joystick"></div><div class="arcade-buttons"><i></i><i></i></div><span>●</span></div>`,theme);
 }
 function openSettings(){
-  terminalArcadePanel('TERMINAL SETTINGS',`<div class="terminal-settings-intro">${terminalMascot()}<p>Sound & animation</p></div><div class="setting-row"><span>Sound effects</span><button class="button outline" data-setting-sound aria-pressed="${preferences.sound}">${preferences.sound?'ON':'OFF'}</button></div><div class="setting-row"><span>Scene animation</span><button class="button outline" data-setting-motion aria-pressed="${preferences.motion}">${preferences.motion?'ON':'OFF'}</button></div><p class="terminal-motion-note">System reduced-motion preference is always respected.</p><button class="button primary wide" data-close>DONE ▸</button>`,'arcade-settings');
+  terminalArcadePanel('TERMINAL SETTINGS',`<div class="terminal-settings-intro">${terminalMascot()}<p>Sound & animation</p></div><div class="setting-row"><span>Sound effects</span><button class="button outline" data-setting-sound aria-pressed="${preferences.sound}">${preferences.sound?'ON':'OFF'}</button></div><div class="setting-row"><span>Scene animation</span><button class="button outline" data-setting-motion aria-pressed="${preferences.motion}">${preferences.motion?'ON':'OFF'}</button></div><p class="terminal-motion-note">System reduced-motion preference is always respected.</p>${releaseMode?'<div class="setting-row"><span>Eligibility &amp; privacy</span><button class="button outline" data-reset-eligibility>Reset saved eligibility</button></div>':''}<button class="button primary wide" data-close>DONE ▸</button>`,'arcade-settings');
 }
 function openMenu(){
   const active=route().tab;
@@ -279,13 +282,15 @@ function openModal(content,theme=''){const arcade=['arcade-auth','arcade-menu','
 function closeModal(){if(dialog.open)dialog.close()}
 dialog.addEventListener('cancel',e=>{if(dc.querySelector('[data-account-editor] button[type=submit]:disabled'))e.preventDefault();});
 function eligibilitySelect(){
-  if(eligibleBand(releaseEligibility))return '<p class="muted">Eligibility confirmed for this browser session. <a href="privacy.html" target="_blank" rel="noopener">Privacy policy</a></p>';
+  refreshReleaseEligibility();
+  if(eligibleBand(releaseEligibility))return '<p class="muted">Eligibility saved on this device. <a href="privacy.html" target="_blank" rel="noopener">Privacy policy</a></p>';
   return '<label for="release-eligibility">Before creating or signing in, choose the option that applies to you.</label><select id="release-eligibility" required><option value="">Choose</option><option value="under13">Under 13</option><option value="teen-with-guardian-permission">13–17, with parent or guardian permission</option><option value="teen-no-permission">13–17, without permission</option><option value="adult">18 or older</option><option value="unknown">Prefer not to say</option></select>';
 }
 function openDeleteConfirmation(){
   openModal('<button class="close" data-close aria-label="Close">×</button><h2>Permanently delete your account?</h2><p>This deletes your account, username, saved games, public projects and votes. Other users’ data and non-identifying abuse-prevention totals are preserved. Associated game files are removed by scheduled cleanup. This cannot be undone.</p><button class="button primary wide consent-submit" data-confirm-removal>Yes, permanently delete my account</button><button class="text-button wide" data-close>Cancel</button>');
 }
 function signIn(reason='header'){
+  refreshReleaseEligibility();
   if(GAME_CONFIG.mode==='release'&&!realAccount&&releaseEligibility==='ineligible'){toast('Reviewed games are available without signing in.');return;}
   if(GAME_CONFIG.mode==='release'&&!realAccount&&!eligibleBand(releaseEligibility)){
     pendingSignInReason=reason;
@@ -320,7 +325,7 @@ document.addEventListener('submit',async e=>{if(!app.contains(e.target)&&!dc.con
    }catch(err){if(form.isConnected){error.textContent=err.status===409?'That username is already taken. Choose another.':err.message;button.disabled=false;cancelButtons.forEach(b=>b.disabled=false);}}
    return;
  }
- if(e.target.id==='prompt-form'){if(privateTest&&!state.challenge?.privateBeta)state.prompt=STAGING_TEST_PROMPT;if(!state.prompt.trim())return;if(state.challenge?.privateBeta){try{validateBetaPrompt(state.prompt)}catch(err){toast(err.message);return;}}state.consent=null;if(state.challenge?.publicRelease){if(releaseEligibility==='ineligible'){toast('Reviewed games are available without creating.');return;}openModal('<button class="close" data-close aria-label="Close">×</button><h2>Ready to take your shot?</h2><p>Your prompt goes to Groq; your account details do not. Keep personal information out. Your game stays private until you submit it for review. <a href="privacy.html" target="_blank" rel="noopener">Privacy policy</a>.</p>'+eligibilitySelect()+'<button class="button primary wide consent-submit" data-confirm-generate>I agree to send my prompt to Groq &amp; take my shot</button><button class="text-button wide" data-close>Keep editing</button>');return;}openModal('<button class="close" data-close aria-label="Close">×</button><h2>Ready to take your shot?</h2><p>This uses your single attempt for today. '+(live?'Pinned model: '+esc(state.challenge.model||'the scheduled model')+' via '+esc(state.challenge.provider==='groq'?'Groq':'Hugging Face')+'. All players use the same settings today. Your prompt goes to the model provider; do not include personal information.':'The demo returns a prebuilt project.')+'</p><button class="button primary wide consent-submit" data-confirm-generate>'+(state.challenge?.privateBeta?'I agree to send my prompt to Groq & take my shot':'Take my shot ↗')+'</button><button class="text-button wide" data-close>Keep editing</button>')}else if(e.target.id==='metadata'){try{state.attempt=await saveMetadata(e.target);if(privateTest){toast('Private test draft saved.');await render();return;}if(!state.session||!state.attempt.claimed){signIn('claim')}else{const result=await api.publish(state.challenge.id);toast(live?(result.visibility==='public'?'Project published.':result.moderationStatus==='rejected'?'This project needs changes before it can be approved.':'Saved privately for moderation review.'):'Project published in this browser.');await render()}}catch(err){toast(err.message)}}});
+ if(e.target.id==='prompt-form'){if(privateTest&&!state.challenge?.privateBeta)state.prompt=STAGING_TEST_PROMPT;if(!state.prompt.trim())return;if(state.challenge?.privateBeta){try{validateBetaPrompt(state.prompt)}catch(err){toast(err.message);return;}}state.consent=null;if(state.challenge?.publicRelease){refreshReleaseEligibility();if(releaseEligibility==='ineligible'){toast('Reviewed games are available without creating.');return;}openModal('<button class="close" data-close aria-label="Close">×</button><h2>Ready to take your shot?</h2><p>Your prompt goes to Groq; your account details do not. Keep personal information out. Your game stays private until you submit it for review. <a href="privacy.html" target="_blank" rel="noopener">Privacy policy</a>.</p>'+eligibilitySelect()+'<button class="button primary wide consent-submit" data-confirm-generate>Confirm and send my shot</button><button class="text-button wide" data-close>Keep editing</button>');return;}openModal('<button class="close" data-close aria-label="Close">×</button><h2>Ready to take your shot?</h2><p>This uses your single attempt for today. '+(live?'Pinned model: '+esc(state.challenge.model||'the scheduled model')+' via '+esc(state.challenge.provider==='groq'?'Groq':'Hugging Face')+'. All players use the same settings today. Your prompt goes to the model provider; do not include personal information.':'The demo returns a prebuilt project.')+'</p><button class="button primary wide consent-submit" data-confirm-generate>'+(state.challenge?.privateBeta?'Confirm and send my shot':'Take my shot ↗')+'</button><button class="text-button wide" data-close>Keep editing</button>')}else if(e.target.id==='metadata'){try{state.attempt=await saveMetadata(e.target);if(privateTest){toast('Private test draft saved.');await render();return;}if(!state.session||!state.attempt.claimed){signIn('claim')}else{const result=await api.publish(state.challenge.id);toast(live?(result.visibility==='public'?'Project published.':result.moderationStatus==='rejected'?'This project needs changes before it can be approved.':'Saved privately for moderation review.'):'Project published in this browser.');await render()}}catch(err){toast(err.message)}}});
 accountButton.addEventListener('click',()=>realAccount||(!realAuth&&state.session)?navigate('profile'):signIn());
 document.addEventListener('click',async e=>{
  if(e.target.closest('[data-menu-nav]'))closeModal();
@@ -330,13 +335,14 @@ document.addEventListener('click',async e=>{
   if(b.hasAttribute('data-menu')){openMenu();return}
   if(b.hasAttribute('data-settings')){closeModal();openSettings();return}
   if(b.hasAttribute('data-sound')||b.hasAttribute('data-setting-sound')){preferences.sound=!preferences.sound;savePreferences();if(preferences.sound)beep(620);if(b.hasAttribute('data-setting-sound')){b.textContent=preferences.sound?'ON':'OFF';b.setAttribute('aria-pressed',String(preferences.sound))}return}
+  if(b.hasAttribute('data-reset-eligibility')){clearReleaseEligibility();toast('Saved eligibility cleared. You will be asked before the next creation.');return;}
   if(b.hasAttribute('data-setting-motion')){preferences.motion=!preferences.motion;savePreferences();b.textContent=preferences.motion?'ON':'OFF';b.setAttribute('aria-pressed',String(preferences.motion));return}
 
   if(b.hasAttribute('data-request-removal')){if(!realAccount)return;state.deleteAccountId=realAccount.id;openDeleteConfirmation();return;}
   if(b.hasAttribute('data-confirm-removal')){
     if(!realAccount||realAccount.id!==state.deleteAccountId){closeModal();toast('Account changed. Nothing was deleted.');return;}
     b.disabled=true;
-    try{const result=await api.deleteAccount();if(!result?.deleted)throw Error('Deletion not confirmed.');try{await realAuth.signOut()}catch{}setAccount(null);state.deleteAccountId=null;state.attempt=null;state.prompt='';state.started=false;closeModal();toast('Account deleted. Associated game files are queued for secure cleanup.');location.hash='today';await startGame();}
+    try{const result=await api.deleteAccount();if(!result?.deleted)throw Error('Deletion not confirmed.');try{await realAuth.signOut()}catch{}setAccount(null);clearReleaseEligibility();state.deleteAccountId=null;state.attempt=null;state.prompt='';state.started=false;closeModal();toast('Account deleted. Associated game files are queued for secure cleanup.');location.hash='today';await startGame();}
     catch(err){b.disabled=false;if(err.status===401||err.status===403){closeModal();toast('Confirm your Google sign-in again before deletion.');signIn('delete');}else toast(err.message);}
     return;
   }
@@ -344,7 +350,7 @@ document.addEventListener('click',async e=>{
   if(b.hasAttribute('data-retry-shot')){if(!state.attempt?.retryable||!generationReady)return;state.retrying=true;state.started=true;await render();return;}
   if(b.hasAttribute('data-edit-account')){openAccountEditor();return;}
   if(b.hasAttribute('data-close'))closeModal();
-  else if(b.hasAttribute('data-confirm-generate')){if(state.challenge?.publicRelease&&!eligibleBand(releaseEligibility)){const v=dc.querySelector('#release-eligibility')?.value;if(!v){toast('Choose the option that applies to you.');return;}rememberReleaseEligibility(v);if(!eligibleBand(v)){toast('You can play reviewed games without creating.');closeModal();return;}}closeModal();state.loading=true;await render();try{await api.generate({challengeId:state.challenge.id,prompt:state.prompt,consent:state.challenge.publicRelease?RELEASE_CONSENT:state.challenge.privateBeta?BETA_CONSENT:undefined,eligibility:state.challenge.publicRelease?releaseEligibility:undefined,retry:state.retrying});beep(780,.16);toast(live?'Your verified AI project is ready.':'Your demo project is ready.')}finally{state.loading=false;state.retrying=false;await render()}}
+  else if(b.hasAttribute('data-confirm-generate')){if(state.challenge?.publicRelease&&!eligibleBand(refreshReleaseEligibility())){const v=dc.querySelector('#release-eligibility')?.value;if(!v){toast('Choose the option that applies to you.');return;}rememberReleaseEligibility(v);if(!eligibleBand(v)){toast('You can play reviewed games without creating.');closeModal();return;}}closeModal();state.loading=true;await render();try{await api.generate({challengeId:state.challenge.id,prompt:state.prompt,consent:state.challenge.publicRelease?RELEASE_CONSENT:state.challenge.privateBeta?BETA_CONSENT:undefined,eligibility:state.challenge.publicRelease?releaseEligibility:undefined,retry:state.retrying});beep(780,.16);toast(live?'Your verified AI project is ready.':'Your demo project is ready.')}finally{state.loading=false;state.retrying=false;await render()}}
   else if(b.hasAttribute('data-next-day')){if(Date.now()<Date.parse(state.challenge?.deadline||0))return;await startGame({skipRecovery:true});}
   else if(b.hasAttribute('data-retry')){await startGame();}
   else if(b.hasAttribute('data-real-signout')){

@@ -282,3 +282,33 @@ test('screened malformed formatting retries before any write and preserves separ
   assert.equal((await worker.fetch(make('/generate',{...payload,retry:true},'US',token),cfg)).status,201);assert.equal(calls,2);assert.equal(reserves,2);assert.equal(writes,1);
  }finally{globalThis.fetch=original;}
 });
+
+test('daily duplicates clarify shared-network and own-shot states; only exact completed prompt is recovered without inference',async()=>{
+ const original=globalThis.fetch;let calls=0,reserves=0,lookups=0;let current=null,same=true,retryConflict=false;
+ const cfg={...env,INFERENCE_CALLBACK_SECRET:undefined,GROQ_TESTER_USER_ID:undefined,GROQ_DAILY_RELEASE_ENABLED:'true',HTML_BUCKET:{put:async()=>{throw Error('unexpected write')}}};
+ const make=(path,data,token)=>{const req=new Request('https://api.example'+path,{method:'POST',headers:{Origin:'https://game.example','CF-Connecting-IP':'192.0.2.1','Content-Type':'application/json',...(token?{'X-Guest-Token':token}:{})},body:JSON.stringify(data)});Object.defineProperty(req,'cf',{value:{country:'US'}});return req;};
+ globalThis.fetch=async(url,options)=>{const u=new URL(url),data=options.body?JSON.parse(options.body):null;
+  if(u.hostname==='api.groq.com'){calls++;throw Error('unexpected provider call');}
+  if(u.pathname==='/rest/v1/rpc/current_challenge')return json([{id:cid,challenge_number:5,prompt_limit:600,title:'One Button'}]);
+  if(u.pathname==='/rest/v1/challenges')return json([{title:'One Button',description:'Build a game.',release_day:1,model_configs:{...config,system_prompt_version:'html-v2'}}]);
+  if(u.pathname==='/rest/v1/rpc/open_guest')return json({id});
+  if(u.pathname==='/rest/v1/guest_sessions')return json([{id,expires_at:new Date(Date.now()+60000).toISOString(),claimed_by:null}]);
+  if(u.pathname==='/rest/v1/rpc/reserve_release_groq_attempt'||u.pathname==='/rest/v1/rpc/reserve_release_groq_retry'){reserves++;return new Response(JSON.stringify({code:retryConflict?'P0001':'23505',message:'private diagnostic'}),{status:409});}
+  if(u.pathname==='/rest/v1/rpc/get_attempt'){assert.equal(data.p_guest,id);assert.equal(data.p_user,null);return json(current);}
+  if(u.pathname==='/rest/v1/attempts'){lookups++;assert.equal(u.searchParams.get('guest_session_id'),'eq.'+id);assert.equal(u.searchParams.get('user_id'),'is.null');assert.equal(u.searchParams.get('status'),'eq.completed');assert.match(u.searchParams.get('prompt_hash'),/^eq\.[a-f0-9]{64}$/);return json(same?[{id}]:[]);}
+  throw Error(url);
+ };
+ try{
+  const consent={consent:'guest-release-v1',eligibility:'adult'};const guest=await worker.fetch(make('/guest',consent),cfg);const token=(await guest.json()).token;
+  const payload={...consent,challengeId:cid,prompt:'Make a cozy café game with a penguin barista.'};
+  const ask=async(extra={})=>{let r=await worker.fetch(make('/generate',{...payload,...extra},token),cfg);return [r.status,await r.json()]};
+  let [status,result]=await ask();assert.equal(status,409);assert.match(result.error,/shared-network shot/);assert.doesNotMatch(result.error,/username|diagnostic/);
+  retryConflict=true;[status,result]=await ask({retry:true});assert.equal(status,409);assert.match(result.error,/No eligible original shot/);retryConflict=false;
+  current={id,challenge_id:cid,status:'generating'};[status,result]=await ask();assert.equal(status,409);assert.match(result.error,/already generating/);
+  current={id,challenge_id:cid,status:'failed',failure_reason:null,retryable:false};[status,result]=await ask();assert.equal(status,409);assert.match(result.error,/not eligible/);
+  current={...current,retryable:true,failure_reason:'provider_rate_limited'};[status,result]=await ask();assert.equal(status,409);assert.match(result.error,/exactly the original prompt/);
+  current={id,challenge_id:cid,status:'completed',title:'existing game'};same=false;[status,result]=await ask();assert.equal(status,409);assert.match(result.error,/different prompt/);
+  same=true;[status,result]=await ask();assert.equal(status,200);assert.equal(result.recovered,true);assert.equal(result.attempt.id,id);assert.equal(result.attempt.status,'completed');
+  assert.equal(calls,0);assert.equal(reserves,7);assert.equal(lookups,2);
+ }finally{globalThis.fetch=original;}
+});

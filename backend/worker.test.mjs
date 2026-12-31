@@ -99,7 +99,7 @@ test('username writes authenticate owner, reject fields and invalid names, and r
     const good=await worker.fetch(req('/profile/username','POST',{username:' Cool_Player '},auth),env);
     assert.equal(good.status,200);assert.deepEqual(await good.json(),{id,username:'cool_player'});
     const collision=await worker.fetch(req('/profile/username','POST',{username:'TAKEN'},auth),env);
-    assert.equal(collision.status,409);assert.doesNotMatch(await collision.text(),/private diagnostic/);
+    assert.equal(collision.status,409);assert.deepEqual(await collision.json(),{error:'That username is already taken.'});
   }finally {globalThis.fetch=original;}
 });
 test('friends starter public metadata, real verified vote identity, and reports are scoped',async()=>{

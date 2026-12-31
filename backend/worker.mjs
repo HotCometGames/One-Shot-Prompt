@@ -18,7 +18,7 @@ const sha256 = async value => hex(await crypto.subtle.digest('SHA-256', typeof v
 const b64 = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes))).replaceAll('+','-').replaceAll('/','_').replaceAll('=','');
 const unb64 = value => Uint8Array.from(atob(value.replaceAll('-','+').replaceAll('_','/')+'='.repeat((4-value.length%4)%4)), c=>c.charCodeAt(0));
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-class HttpError extends Error { constructor(status,message) { super(message);this.status=status; } }
+class HttpError extends Error { constructor(status,message,conflict=null) { super(message);this.status=status;this.conflict=conflict; } }
 const bad = (status,message) => { throw new HttpError(status,message); };
 const uuid = value => typeof value==='string' && UUID.test(value) ? value : bad(400,'Invalid identifier.');
 const int = (value, fallback, max) => value==null ? fallback : /^[0-9]+$/.test(String(value)) ? Math.min(Number(value),max) : bad(400,'Invalid pagination.');
@@ -42,13 +42,20 @@ function service(env) {
     if(!res.ok) {
       // Never relay internal SQL diagnostics, raw credentials, or object keys to clients.
       const code=data?.code;
-      if(code==='23505') bad(409,'This operation already exists or the username is taken.');
+      if(code==='23505'){
+        if(path==='/rest/v1/rpc/update_profile')bad(409,'That username is already taken.');
+        if(['/rest/v1/rpc/reserve_release_groq_attempt','/rest/v1/rpc/reserve_release_groq_retry','/rest/v1/rpc/reserve_groq_attempt','/rest/v1/rpc/reserve_attempt_with_quota'].includes(path))throw new HttpError(409,'Today’s shot has already been reserved.','generation-conflict');
+        bad(409,'This operation already exists.');
+      }
       if(code==='42501') bad(403,'Not authorized.');
       if(code==='22023'||code==='23514'||code==='22P02') bad(400,'Invalid input.');
       if(code==='PT429')bad(429,'Generation capacity is currently reached. Try again later.');
       if(code==='PT503')bad(503,'The pinned model is temporarily unavailable.');
       if(code==='PT409')bad(409,'The submission changed since review. Reopen it before deciding.');
-      if(code==='P0001') bad(409,'Operation is unavailable in its current state.');
+      if(code==='P0001'){
+        if(path==='/rest/v1/rpc/reserve_release_groq_retry')throw new HttpError(409,'The original shot is not eligible for a retry.','retry-conflict');
+        bad(409,'Operation is unavailable in its current state.');
+      }
       bad(502,'Database operation failed.');
     }
     return data;
@@ -292,7 +299,30 @@ async function handle(request,env) {
     }
     if(data.retry!==undefined&&typeof data.retry!=='boolean')bad(400,'Invalid retry request.');
     if(data.retry===true&&!isDailyRelease(model))bad(400,'Retries are limited to the current daily challenge.');
-    const {attempt,dispatch_before,dispatch_id}=await db.rpc(data.retry===true?'reserve_release_groq_retry':isPublicRelease(model)?'reserve_release_groq_attempt':'reserve_groq_attempt',{...reserve,...networkArgs,p_prompt_bound:prepared.promptBound,p_request_limit:limits.dailyRequests,p_daily_token_limit:limits.dailyTokens,p_window_request_limit:limits.windowRequests,p_window_token_limit:limits.windowTokens});
+    let reservation;
+    try{reservation=await db.rpc(data.retry===true?'reserve_release_groq_retry':isPublicRelease(model)?'reserve_release_groq_attempt':'reserve_groq_attempt',{...reserve,...networkArgs,p_prompt_bound:prepared.promptBound,p_request_limit:limits.dailyRequests,p_daily_token_limit:limits.dailyTokens,p_window_request_limit:limits.windowRequests,p_window_token_limit:limits.windowTokens});}
+    catch(err){
+      if(!(err instanceof HttpError)||!['generation-conflict','retry-conflict'].includes(err.conflict))throw err;
+      if(!isDailyRelease(model))bad(409,'This challenge’s shot has already been used.');
+      // Query only the verified current account/guest's own shot; never infer or expose another network user's result.
+      const current=await db.rpc('get_attempt',{...args,p_challenge:challengeId});
+      if(current){
+        if(current.status==='completed'){
+          // A duplicate response returns the existing completed shot only when this exact prompt belongs to the verified identity.
+          const own=args.p_user?{user_id:'eq.'+args.p_user}:{guest_session_id:'eq.'+args.p_guest,user_id:'is.null',expires_at:'gt.'+new Date().toISOString()};
+          const [same]=await db.rows('attempts',{select:'id',id:'eq.'+current.id,challenge_id:'eq.'+challengeId,prompt_hash:'eq.'+hash,status:'eq.completed',...own,limit:'1'});
+          if(same?.id===current.id)return json({provider:'groq',attempt:safeAttempt(current),recovered:true},200);
+          bad(409,'Today’s shot is already complete. Return to your existing game; a different prompt is not allowed.');
+        }
+        if(['reserved','generating'].includes(current.status))bad(409,'Today’s shot is already generating. Wait for the result or reload.');
+        if(current.retryable)bad(409,'Your original shot may be eligible for one retry. Use the retry button and exactly the original prompt.');
+        bad(409,'Today’s shot has already ended and is not eligible for a retry. The next challenge opens tomorrow.');
+      }
+      if(err.conflict==='retry-conflict')bad(409,'No eligible original shot was found for this account or browser.');
+      if(isPublicRelease(model))bad(409,'Today’s shared-network shot has already been used. Return to the original account or browser to recover its result, or wait for tomorrow’s challenge.');
+      bad(409,'Today’s shot has already been used.');
+    }
+    const {attempt,dispatch_before,dispatch_id}=reservation;
     // The database starts this attempt atomically with the budget reservation.
     // Exactly one provider request per separately budgeted dispatch.
     const result=await executeGroq({env,config,prepared,dispatchBefore:dispatch_before});

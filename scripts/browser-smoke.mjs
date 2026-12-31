@@ -211,7 +211,7 @@ try{
     assert.equal(await stagingPage.locator('#prompt').getAttribute('readonly'),null);
     await stagingPage.locator('#prompt').fill('Create a pastel memory card matching puzzle with a timer, score and restart.');
     await stagingPage.getByRole('button',{name:'Send prompt'}).click();
-    await stagingPage.getByRole('button',{name:'I agree to send my prompt to Groq & take my shot'}).click();
+    await stagingPage.getByRole('button',{name:'Confirm and send my shot'}).click();
     await stagingPage.getByText('Verified AI-generated result · Private staging test, not a public entry.').waitFor();
     assert.equal(await stagingPage.locator('iframe.preview').getAttribute('sandbox'),'allow-scripts');
     await stagingPage.locator('[name="title"]').fill('Tiny game');

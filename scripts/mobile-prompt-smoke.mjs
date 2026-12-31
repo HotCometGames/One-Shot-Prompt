@@ -30,7 +30,7 @@ try{
    verifyCompose(await compose());assert.equal(await input.inputValue(),prompt);
    if(width<500){await page.setViewportSize({width,height:300});await input.scrollIntoViewIfNeeded();verifyCompose(await compose());}
    await page.getByRole('button',{name:'Send prompt'}).click();
-   const consent=page.getByRole('button',{name:'I agree to send my prompt to Groq & take my shot'});await consent.waitFor();await consent.scrollIntoViewIfNeeded();
+   const consent=page.getByRole('button',{name:'Confirm and send my shot'});await consent.waitFor();await consent.scrollIntoViewIfNeeded();
    const dialog=await page.evaluate(()=>{const d=document.querySelector('dialog'),b=document.querySelector('[data-confirm-generate]'),r=b.getBoundingClientRect(),dr=d.getBoundingClientRect(),range=document.createRange();range.selectNodeContents(b);return {button:r.toJSON(),dialog:dr.toJSON(),text:[...range.getClientRects()].map(x=>x.toJSON()),horizontal:d.scrollWidth<=d.clientWidth+2,viewport:innerWidth,whiteSpace:getComputedStyle(b).whiteSpace}});
    assert.ok(dialog.horizontal,JSON.stringify(dialog));assert.equal(dialog.whiteSpace,'normal');assert.ok(dialog.dialog.left>=0&&dialog.dialog.right<=dialog.viewport+1);for(const r of dialog.text)assert.ok(r.left>=dialog.button.left-1&&r.right<=dialog.button.right+1&&r.top>=dialog.button.top-1&&r.bottom<=dialog.button.bottom+1,JSON.stringify(dialog));
    await page.getByRole('button',{name:'Keep editing'}).click();assert.equal(await input.inputValue(),prompt);assert.deepEqual(errors,[]);
