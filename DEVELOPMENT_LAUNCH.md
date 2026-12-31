@@ -436,3 +436,35 @@ tests network reset denial and unchanged quota, cross-user claim, pending
 review/public after approval, duplicate vote prevention and removal requests.
 Real public provider inference remains disabled until those operator gates
 are confirmed and a cleanup schedule is set.
+
+The approved public privacy/support address is hotcometgames@gmail.com.
+Parent/admin owns privacy case handling and verifies removal requests.
+Moderation: the existing trusted Worker /moderation/queue requires a verified
+active admin/moderator account, /moderation/preview verifies the stored bytes
+and returns exact review snapshot, /moderation/decision requires the reviewed
+snapshot and explicit decision; then the owner must publish. No anonymous
+approve endpoint; do not grant moderator authority without administrator
+approval. Only user-submitted pending projects are reviewed. Parent/admin can
+review pending metadata and authorize assigned review, never share private
+drafts publicly. Reports and removal requests are checked by the operator.
+
+Restricted operator review without elevating a shared account: list only
+`public.projects` rows where moderation_status='pending' and visibility='private'
+and joined challenge title is Public creative beta v1. An opt-in submission
+record (not merely a private attempt) is required. Read only the chosen
+project's title/description/tags/hash/size/storage key in the authorized
+staging database, then load exactly that D1 object, verify byte count and
+SHA-256 against the snapshot, inspect the sandboxed game and test controls.
+Report review recommendation to parent/admin; do not expose raw private
+prompt or any account email. After explicit operator approval for that
+snapshot, a trusted administrator transaction locks challenge then project,
+verifies pending/private and exact snapshot, calls finalize_challenge, and
+updates only moderation_status (approved or rejected), preserving private
+visibility. A changed snapshot or missing/corrupt HTML aborts the action.
+The owner must subsequently publish their approved project through their
+authenticated /project/publish route. No role elevation of shared account,
+no public admin endpoint, no automated approval/publication. For removal
+requests, parent/admin verifies the requesting authenticated account and
+handles removal of linked public projects, identity and data, preserving
+nonidentifying quota totals and object reference-safe deletion. The operator
+monitors pending reviews, reports and removal requests during pilot.
